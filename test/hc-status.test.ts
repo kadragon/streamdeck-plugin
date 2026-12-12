@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { streamDeck, type DidReceiveSettingsEvent, type KeyDownEvent, type WillAppearEvent } from "@elgato/streamdeck";
 
 import { HcAgentStatus } from "../src/actions/hc-agent-status";
+import { HcFocusCycle } from "../src/hc/focus";
 import { parseHcAgentStatus } from "../src/hc/status";
 import { renderHcAgentKey } from "../src/render";
 
@@ -75,9 +76,10 @@ test("refreshes when the SDK rejects clearing the key title", async (context) =>
 	assert.equal(log.mock.callCount(), 1);
 });
 
-test("Running and Waiting keys cycle through their own live terminals independently", async () => {
+test("Running and Waiting keys cycle through their own live terminals independently", async (context) => {
+	context.mock.method(streamDeck.logger, "debug", () => {});
 	const terminal = (status: string, address?: string) => ({ state: "live", status, address });
-	let terminals = [terminal("blocked"), terminal("blocked", "t3"), terminal("working", "t4"),
+	let terminals: ReturnType<typeof terminal>[] | undefined = [terminal("blocked"), terminal("blocked", "t3"), terminal("working", "t4"),
 		terminal("done", "t9"), terminal("working"), terminal("working", "t5")];
 	const focused: string[] = [];
 	const action = new HcAgentStatus(
@@ -96,10 +98,20 @@ test("Running and Waiting keys cycle through their own live terminals independen
 	await press(running);
 	await press(waiting);
 	assert.deepEqual(focused, ["t3", "t9", "t4", "t3", "t5", "t4", "t9"]);
+	// An unavailable reading resets only the pressed mode.
+	await press(waiting);
+	const live = terminals;
+	terminals = undefined;
+	await press(running);
+	terminals = live;
+	await press(running);
+	await press(waiting);
+	assert.deepEqual(focused.slice(7), ["t3", "t4", "t9"]);
+
 	terminals = [terminal("blocked"), terminal("working")];
 	await press(waiting);
 	await press(running);
-	assert.equal(focused.length, 7);
+	assert.equal(focused.length, 10);
 });
 
 test("a press still queued after every HC key disappears focuses nothing", async () => {
@@ -128,4 +140,61 @@ test("a press still queued after every HC key disappears focuses nothing", async
 	releaseFirstFocus();
 	await Promise.all([first, queued]);
 	assert.deepEqual(focused, ["t3"]);
+});
+
+test("a press waits out a pending refresh and focuses from a new reading", async () => {
+	const pending = Promise.withResolvers<void>();
+	const focused: string[] = [];
+	let reads = 0;
+	const action = new HcAgentStatus(async () => {
+		if (++reads === 1) {
+			await pending.promise;
+			return { running: ["stale"], waiting: [] };
+		}
+		return { running: ["fresh"], waiting: [] };
+	}, async (address) => { focused.push(address); });
+	const key = { id: "running", isKey: () => true, setImage: async () => {} };
+	Object.defineProperty(action, "actions", { value: [key] });
+
+	const tick = action.refreshAll();
+	const press = action.onKeyDown({ action: key } as unknown as KeyDownEvent);
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(reads, 1);
+	pending.resolve();
+	await Promise.all([tick, press]);
+	assert.equal(reads, 2);
+	assert.deepEqual(focused, ["fresh"]);
+});
+
+test("a failed focus leaves the same target for the next queued press", async (context) => {
+	const log = context.mock.method(streamDeck.logger, "error", () => {});
+	const attempts: string[] = [];
+	const action = new HcAgentStatus(
+		async () => ({ running: ["a", "b"], waiting: [] }),
+		async (address) => {
+			attempts.push(address);
+			if (attempts.length === 1) {
+				throw new Error("focus failed");
+			}
+		}
+	);
+	const key = { id: "running", isKey: () => true, setImage: async () => {} };
+	Object.defineProperty(action, "actions", { value: [key] });
+	const press = () => action.onKeyDown({ action: key } as unknown as KeyDownEvent);
+	await Promise.all([press(), press(), press()]);
+	assert.deepEqual(attempts, ["a", "a", "b"]);
+	assert.equal(log.mock.callCount(), 1);
+});
+
+test("skipping a press preserves the cursor while an empty list resets it", async () => {
+	const focused: string[] = [];
+	const live = { running: ["a", "b"], waiting: [] };
+	const readings = [live, undefined, live, live, { running: [], waiting: [] }, live];
+	const cycle = new HcFocusCycle(
+		async () => readings.shift(),
+		async (address) => { focused.push(address); }
+	);
+
+	await Promise.all(readings.map(() => cycle.advance("running")));
+	assert.deepEqual(focused, ["a", "b", "a", "a"]);
 });

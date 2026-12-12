@@ -8,6 +8,7 @@ import {
 	type WillDisappearEvent
 } from "@elgato/streamdeck";
 
+import { HcFocusCycle } from "../hc/focus";
 import { focusHcAgent, readHcAgentStatus, type HcAgentStatusReading, type HcDisplayMode } from "../hc/status";
 import { renderHcAgentKey } from "../render";
 
@@ -20,16 +21,15 @@ export class HcAgentStatus extends SingletonAction<HcSettings> {
 	readonly #modes = new Map<string, HcDisplayMode>();
 	#ticker?: NodeJS.Timeout;
 	#refreshing?: Promise<void>;
-	/** Tail of the press queue: every press focuses one session, in press order. */
-	#focusing: Promise<void> = Promise.resolve();
-	readonly #lastFocused: Partial<Record<HcDisplayMode, string>> = {};
+	readonly #focus: HcFocusCycle;
 	#reading?: HcAgentStatusReading;
 
 	constructor(
 		private readonly readStatus = readHcAgentStatus,
-		private readonly focusAgent = focusHcAgent
+		focusAgent = focusHcAgent
 	) {
 		super();
+		this.#focus = new HcFocusCycle(() => this.#refreshForPress(), focusAgent);
 	}
 
 	override async onWillAppear(event: WillAppearEvent<HcSettings>): Promise<void> {
@@ -63,13 +63,9 @@ export class HcAgentStatus extends SingletonAction<HcSettings> {
 
 	override async onKeyDown(event: KeyDownEvent<HcSettings>): Promise<void> {
 		const mode = this.#modes.get(event.action.id) ?? "running";
-		const task = this.#focusing
-			.then(() => this.#focusNextAgent(mode))
-			.catch((error: NodeJS.ErrnoException) => {
-				streamDeck.logger.error("HC agent focus failed", error.code ?? error.name);
-			});
-		this.#focusing = task;
-		await task;
+		await this.#focus.advance(mode).catch((error: NodeJS.ErrnoException) => {
+			streamDeck.logger.error("HC agent focus failed", error.code ?? error.name);
+		});
 	}
 
 	async refreshAll(): Promise<void> {
@@ -98,23 +94,16 @@ export class HcAgentStatus extends SingletonAction<HcSettings> {
 		}
 	}
 
-	async #focusNextAgent(mode: HcDisplayMode): Promise<void> {
+	async #refreshForPress(): Promise<HcAgentStatusReading | undefined> {
 		// A tick already in flight read `hc ls` before this press; wait for it, then read again.
 		await this.#refreshing?.catch(() => undefined);
 		await this.refreshAll();
 		// With no key left, refreshAll() skipped the read and the cached list may be stale.
 		if ([...this.actions].length === 0) {
-			return;
+			return undefined;
 		}
-		const addresses = this.#reading?.[mode].filter((address) => address !== undefined) ?? [];
-		const previous = addresses.findIndex((address) => address === this.#lastFocused[mode]);
-		const next = addresses[previous + 1] ?? addresses[0];
-		if (next === undefined) {
-			delete this.#lastFocused[mode];
-			return;
-		}
-		await this.focusAgent(next);
-		this.#lastFocused[mode] = next;
+		// An unavailable list resets the pressed mode just like an empty list.
+		return this.#reading ?? { running: [], waiting: [] };
 	}
 
 	#setMode(id: string, settings: HcSettings): void {
