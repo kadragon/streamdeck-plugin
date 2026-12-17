@@ -4,8 +4,11 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    ignore:
+      # Rollup's TypeScript plugin requires the JavaScript compiler API removed in TS 7.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
     groups:
-      # All updates, major included, in a single PR.
       dependencies:
         patterns:
           - "*"
