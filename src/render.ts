@@ -22,6 +22,9 @@ const DANGER_COLOR = "#FF5A5F";
 /** Colour used for everything that marks a reading as no longer current. */
 const STALE_COLOR = "#E0A33E";
 
+/** Dimming of a stale reading, shared by the usage and System Monitor keys so both age the same way. */
+const STALE_OPACITY = 0.6;
+
 const SYSTEM_AMBER_COLOR = "#FFB84D";
 const SYSTEM_GOOD_COLOR = "#48D597";
 const SYSTEM_UNAVAILABLE_COLOR = "#6B7076";
@@ -64,8 +67,6 @@ const SYSTEM_GAUGE_WIDTH = 100;
 const SYSTEM_GAUGE_HEIGHT = 9;
 /** A reading of exactly zero still draws this much fill, so it cannot be mistaken for no reading. */
 const SYSTEM_GAUGE_MIN_FILL = 3;
-/** Matches the dimming `renderKey` applies to a stale reading, so both key faces age the same way. */
-const SYSTEM_STALE_OPACITY = 0.6;
 const SYSTEM_FOOTER_BASELINE = 131;
 
 /** Font used by key faces whose text is part of the rendered SVG rather than Stream Deck's title layer. */
@@ -136,7 +137,7 @@ export function renderKey(face: KeyFace): string {
 	const captionColor = face.stale ? STALE_COLOR : face.warn ? DANGER_COLOR : "#9aa0a8";
 
 	return keyImage(brand.backdrop, `<g font-family="${KEY_FONT_FAMILY}" text-anchor="middle">
-<text x="72" y="34" fill="${brand.accent}" font-size="19" font-weight="700" letter-spacing="2" opacity="${face.stale ? 0.6 : 1}">${escapeText(brand.label)}</text>
+<text x="72" y="34" fill="${brand.accent}" font-size="19" font-weight="700" letter-spacing="2" opacity="${face.stale ? STALE_OPACITY : 1}">${escapeText(brand.label)}</text>
 ${face.stale ? `<circle cx="129" cy="24" r="4.5" fill="${STALE_COLOR}"/>` : ""}
 ${renderValue(hasReading, clamped, numberColor, face.stale === true)}
 ${renderCaption(face.caption ?? "", captionColor)}
@@ -217,7 +218,7 @@ export function formatBreakTimer(remainingMs: number): string {
  * mistaken for a value.
  */
 function renderValue(hasReading: boolean, percent: number, color: string, stale: boolean): string {
-	const opacity = stale ? 0.6 : 1;
+	const opacity = stale ? STALE_OPACITY : 1;
 
 	if (!hasReading) {
 		return `<text x="72" y="97" fill="${color}" font-size="62" font-weight="700" opacity="${opacity}">?</text>`;
@@ -328,7 +329,7 @@ function isSystemValue(metric: SystemMetricKind, value: number | undefined): val
 function renderSystemValue(metric: SystemMetricKind, value: number | undefined, unit: SystemMonitorFace["unit"], color: string, status: SystemMonitorFace["status"]): string {
 	const formatted = formatSystemMetric(metric, value, unit);
 	const size = fitFontSize(formatted.length, 44, 24);
-	return `<text x="72" y="${SYSTEM_VALUE_BASELINE}" fill="${color}" font-size="${size}" font-weight="700" text-anchor="middle" opacity="${status === "stale" ? SYSTEM_STALE_OPACITY : 1}" style="font-variant-numeric:tabular-nums" font-feature-settings="'tnum'">${escapeText(formatted)}</text>`;
+	return `<text x="72" y="${SYSTEM_VALUE_BASELINE}" fill="${color}" font-size="${size}" font-weight="700" text-anchor="middle" opacity="${status === "stale" ? STALE_OPACITY : 1}" style="font-variant-numeric:tabular-nums" font-feature-settings="'tnum'">${escapeText(formatted)}</text>`;
 }
 
 /**
@@ -346,7 +347,7 @@ function renderSystemGauge(metric: SystemMetricKind, value: number | undefined, 
 
 	const width = Math.max(SYSTEM_GAUGE_MIN_FILL, round((progress / 100) * SYSTEM_GAUGE_WIDTH));
 	return `${track}
-<rect x="${SYSTEM_GAUGE_X}" y="${SYSTEM_GAUGE_Y}" width="${width}" height="${SYSTEM_GAUGE_HEIGHT}" rx="${SYSTEM_GAUGE_HEIGHT / 2}" fill="${accent}" opacity="${status === "stale" ? SYSTEM_STALE_OPACITY : 1}"/>`;
+<rect x="${SYSTEM_GAUGE_X}" y="${SYSTEM_GAUGE_Y}" width="${width}" height="${SYSTEM_GAUGE_HEIGHT}" rx="${SYSTEM_GAUGE_HEIGHT / 2}" fill="${accent}" opacity="${status === "stale" ? STALE_OPACITY : 1}"/>`;
 }
 
 /** Draws the measured temperature as a chip, on the metrics that carry one. */
