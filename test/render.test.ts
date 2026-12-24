@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { formatBreakTimer, formatSystemTemperature, renderBreakTimerKey, renderKey, renderSystemMonitor, systemHeaderLabel, systemMetricProgress, systemMonitorAccent, systemStatusLabel } from "../src/render";
+import { parseNvidiaMetrics, parsePowerShellMetrics } from "../src/metrics/windows";
+import { formatBreakTimer, formatSystemMetric, formatSystemTemperature, renderBreakTimerKey, renderKey, renderSystemMonitor, systemHeaderLabel, systemMetricProgress, systemMonitorAccent, systemStatusLabel } from "../src/render";
 
 function decodeImage(image: string): string {
 	return decodeURIComponent(image.slice(image.indexOf(",") + 1));
@@ -130,4 +131,25 @@ test("break timer countdown rounds up so a fresh cycle shows the full interval",
 	assert.equal(formatBreakTimer(1), "0:01");
 	assert.equal(formatBreakTimer(180 * 60_000), "180:00");
 	assert.equal(formatBreakTimer(-5), "0:00");
+});
+
+test("the reader and the key face accept the same range for every reading", () => {
+	const base = (field: string, value: number) => parsePowerShellMetrics(JSON.stringify({ [field]: value }));
+	const gpu = (column: number, value: number) => parseNvidiaMetrics(["0", 1, 1, 1, 1, 1].with(column, value).join(","))[0];
+	const cases: [string, number, number, number, (value: number) => number | undefined, (value: number) => boolean][] = [
+		["percent", 0, 100, 0.1, (value) => base("cpuUsagePercent", value).cpuUsagePercent, (value) => formatSystemMetric("cpu", value) !== "--"],
+		["mbps", 0, 100_000, 1, (value) => base("networkBytesPerSec", value * 125_000).networkMbps, (value) => formatSystemMetric("network", value) !== "--"],
+		["watts", 0, 2_000, 0.1, (value) => gpu(5, value).powerW, (value) => formatSystemMetric("gpu-power", value) !== "--"],
+		["celsius", -50, 150, 0.1, (value) => gpu(2, value).temperatureC, (value) => formatSystemTemperature({ metric: "gpu", temperatureC: value }) !== ""]
+	];
+	for (const [unit, minimum, maximum, step, read, shows] of cases) {
+		for (const value of [minimum, maximum]) {
+			assert.equal(read(value), value, `${unit} reader accepts ${value}`);
+			assert.equal(shows(value), true, `${unit} face shows ${value}`);
+		}
+		for (const value of [minimum - step, maximum + step]) {
+			assert.equal(read(value), undefined, `${unit} reader rejects ${value}`);
+			assert.equal(shows(value), false, `${unit} face hides ${value}`);
+		}
+	}
 });

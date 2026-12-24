@@ -1,6 +1,6 @@
 import type { BreakTimerView } from "./break-timer/state";
 import type { HcAgentStatusReading, HcDisplayMode } from "./hc/status";
-import { normalizeDiskDrive, type SystemMetricKind } from "./metrics/types";
+import { isPlausibleReading, normalizeDiskDrive, type SystemMetricKind } from "./metrics/types";
 import type { UsageSource } from "./usage/types";
 
 export type { SystemMetricKind } from "./metrics/types";
@@ -31,7 +31,6 @@ const SYSTEM_GOOD_BACKGROUND = "#14503D";
 const SYSTEM_AMBER_BACKGROUND = "#5A3D14";
 const SYSTEM_DANGER_BACKGROUND = "#5A1F2C";
 const SYSTEM_UNAVAILABLE_BACKGROUND = "#202D3B";
-const SYSTEM_MIN_PERCENT = 0;
 const SYSTEM_MAX_PERCENT = 100;
 
 /**
@@ -50,8 +49,6 @@ const SYSTEM_METRIC_FULL_SCALE: Record<SystemMetricKind, number> = {
 	"gpu-power": 500
 };
 
-const SYSTEM_MIN_TEMPERATURE_C = -50;
-const SYSTEM_MAX_TEMPERATURE_C = 150;
 const SYSTEM_NEUTRAL_BACKGROUND = "#172235";
 const SYSTEM_NEUTRAL_COLOR = "#5E8CFF";
 
@@ -320,7 +317,7 @@ export function systemMonitorAccent(face: SystemMonitorFace): string {
 
 /** Temperature caption for the dial's header row, or `""` when the metric reports none. */
 export function formatSystemTemperature(face: SystemMonitorFace): string {
-	if (!hasTemperatureChannel(face.metric) || face.status === "unsupported" || !isSystemTemperature(face.temperatureC)) {
+	if (!hasTemperatureChannel(face.metric) || face.status === "unsupported" || !isPlausibleReading("celsius", face.temperatureC)) {
 		return "";
 	}
 
@@ -341,22 +338,7 @@ export function systemMetricProgress(metric: SystemMetricKind, value: number | u
 }
 
 function isSystemValue(metric: SystemMetricKind, value: number | undefined): value is number {
-	if (metric === "network") {
-		return isInRange(value, 0, 100_000);
-	}
-	if (metric === "gpu-power") {
-		return isInRange(value, 0, 2_000);
-	}
-
-	return isInRange(value, SYSTEM_MIN_PERCENT, SYSTEM_MAX_PERCENT);
-}
-
-function isSystemTemperature(value: number | undefined): value is number {
-	return isInRange(value, SYSTEM_MIN_TEMPERATURE_C, SYSTEM_MAX_TEMPERATURE_C);
-}
-
-function isInRange(value: number | undefined, minimum: number, maximum: number): value is number {
-	return typeof value === "number" && Number.isFinite(value) && value >= minimum && value <= maximum;
+	return isPlausibleReading(metric === "network" ? "mbps" : metric === "gpu-power" ? "watts" : "percent", value);
 }
 
 function renderSystemValue(metric: SystemMetricKind, value: number | undefined, unit: SystemMonitorFace["unit"], color: string, status: SystemMonitorFace["status"]): string {
@@ -385,7 +367,7 @@ function renderSystemGauge(metric: SystemMetricKind, value: number | undefined, 
 
 /** Draws the measured temperature as a chip, on the metrics that carry one. */
 function renderSystemTemperature(metric: SystemMetricKind, value: number | undefined, status: SystemMonitorFace["status"]): string {
-	if (!hasTemperatureChannel(metric) || status === "unsupported" || !isSystemTemperature(value)) {
+	if (!hasTemperatureChannel(metric) || status === "unsupported" || !isPlausibleReading("celsius", value)) {
 		return "";
 	}
 
@@ -405,7 +387,7 @@ function temperaturePalette(value: number | undefined, metric: SystemMetricKind,
 	if (!hasTemperatureChannel(metric)) {
 		return { background: SYSTEM_NEUTRAL_BACKGROUND, accent: status === "unsupported" ? SYSTEM_UNAVAILABLE_COLOR : SYSTEM_NEUTRAL_COLOR };
 	}
-	if (!isSystemTemperature(value) || status === "unsupported") {
+	if (!isPlausibleReading("celsius", value) || status === "unsupported") {
 		return { background: SYSTEM_UNAVAILABLE_BACKGROUND, accent: SYSTEM_UNAVAILABLE_COLOR };
 	}
 

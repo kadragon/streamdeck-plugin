@@ -14,6 +14,27 @@ export function isSystemMetricKind(value: unknown): value is SystemMetricKind {
 	return typeof value === "string" && (SYSTEM_METRIC_KINDS as readonly string[]).includes(value);
 }
 
+/** Plausible range of a reading per unit; anything outside it is a sensor fault, not a value. */
+const READING_RANGES = {
+	percent: [0, 100],
+	mbps: [0, 100_000],
+	watts: [0, 2_000],
+	celsius: [-50, 150]
+} as const;
+
+export type ReadingUnit = keyof typeof READING_RANGES;
+
+/**
+ * Tells whether a reading is finite and plausible for its unit.
+ *
+ * The parser that accepts a reading and the renderer that prints it must agree: with two copies of the
+ * range, a value the reader starts to accept would still render as missing.
+ */
+export function isPlausibleReading(unit: ReadingUnit, value: number | undefined): value is number {
+	const [minimum, maximum] = READING_RANGES[unit];
+	return typeof value === "number" && Number.isFinite(value) && value >= minimum && value <= maximum;
+}
+
 /**
  * Canonical form of a drive identifier, ignoring case and the trailing separator Windows tools add.
  *
