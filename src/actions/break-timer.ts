@@ -9,7 +9,7 @@ import {
 	type WillDisappearEvent
 } from "@elgato/streamdeck";
 
-import { IDLE, normalizeIntervalMinutes, pressBreakTimer, resolveBreakTimer, type BreakTimerState } from "../break-timer/state";
+import { BreakTimerCycle } from "../break-timer/state";
 import { renderBreakTimerKey } from "../render";
 
 /**
@@ -36,11 +36,8 @@ const INTERVAL_SETTLE_MS = 1500;
  */
 @action({ UUID: "com.kadragon.aiusage.break-timer" })
 export class BreakTimer extends SingletonAction<BreakTimerSettings> {
-	/** Timer state per action, kept across page switches so hiding a key does not reset it. */
-	readonly #states = new Map<string, BreakTimerState>();
-
-	/** Applied interval per action, in minutes; settings events are the source of truth. */
-	readonly #intervals = new Map<string, number>();
+	/** Timer per action, kept across page switches so hiding a key does not reset it. */
+	readonly #cycles = new Map<string, BreakTimerCycle>();
 
 	/** Pending interval changes, applied once the inspector stops saving new values. */
 	readonly #pendingIntervals = new Map<string, NodeJS.Timeout>();
@@ -50,7 +47,7 @@ export class BreakTimer extends SingletonAction<BreakTimerSettings> {
 
 	override async onWillAppear(ev: WillAppearEvent<BreakTimerSettings>): Promise<void> {
 		// An interval changed while the key was hidden resets it, just as a change seen live does.
-		this.#applyInterval(ev.action.id, normalizeIntervalMinutes(ev.payload.settings.intervalMinutes));
+		this.#cycle(ev.action.id).applyInterval(ev.payload.settings.intervalMinutes);
 		this.#startTicker();
 		if (ev.action.isKey()) {
 			// The face carries all the text, so the native title would only overlap it.
@@ -70,7 +67,7 @@ export class BreakTimer extends SingletonAction<BreakTimerSettings> {
 	}
 
 	override onDidReceiveSettings(ev: DidReceiveSettingsEvent<BreakTimerSettings>): void {
-		const minutes = normalizeIntervalMinutes(ev.payload.settings.intervalMinutes);
+		const { intervalMinutes } = ev.payload.settings;
 		const target = ev.action;
 
 		this.#cancelPendingInterval(target.id);
@@ -78,7 +75,7 @@ export class BreakTimer extends SingletonAction<BreakTimerSettings> {
 			target.id,
 			setTimeout(() => {
 				this.#pendingIntervals.delete(target.id);
-				if (this.#applyInterval(target.id, minutes) && target.isKey()) {
+				if (this.#cycle(target.id).applyInterval(intervalMinutes) && target.isKey()) {
 					this.#render(target).catch((err) => streamDeck.logger.error("break timer settings render failed", err));
 				}
 			}, INTERVAL_SETTLE_MS)
@@ -86,8 +83,7 @@ export class BreakTimer extends SingletonAction<BreakTimerSettings> {
 	}
 
 	override async onKeyDown(ev: KeyDownEvent<BreakTimerSettings>): Promise<void> {
-		const state = this.#states.get(ev.action.id) ?? IDLE;
-		this.#states.set(ev.action.id, pressBreakTimer(state, this.#intervalMs(ev.action.id), Date.now()));
+		this.#cycle(ev.action.id).press(Date.now());
 		await this.#render(ev.action);
 	}
 
@@ -102,7 +98,7 @@ export class BreakTimer extends SingletonAction<BreakTimerSettings> {
 		// A rejection escaping the callback would be an unhandled rejection, which Node terminates the
 		// plugin process over; the ticker has to swallow and log instead.
 		this.#ticker ??= setInterval(() => {
-			this.#renderEach((id) => this.#states.get(id)?.phase === "running").catch((err) => streamDeck.logger.error("break timer tick failed", err));
+			this.#renderEach((id) => this.#cycle(id).running).catch((err) => streamDeck.logger.error("break timer tick failed", err));
 		}, 1000);
 	}
 
@@ -131,30 +127,8 @@ export class BreakTimer extends SingletonAction<BreakTimerSettings> {
 	 * before a key press over the face the press just drew.
 	 */
 	async #render(target: KeyAction<BreakTimerSettings>): Promise<void> {
-		const view = resolveBreakTimer(this.#states.get(target.id) ?? IDLE, Date.now());
-		if (view.phase === "break") {
-			// Settle the expiry so the ticker stops redrawing this key; only a press leaves `break`.
-			this.#states.set(target.id, view);
-		}
-
-		await target.setImage(renderBreakTimerKey(view, this.#intervalMs(target.id)));
-	}
-
-	/**
-	 * Records the interval and resets the key when it differs from the one in use.
-	 *
-	 * @returns `true` when the interval changed.
-	 */
-	#applyInterval(actionId: string, minutes: number): boolean {
-		const previous = this.#intervals.get(actionId);
-		this.#intervals.set(actionId, minutes);
-		if (previous === undefined || previous === minutes) {
-			return false;
-		}
-
-		// A new interval would make a countdown from the old one misleading, so start over.
-		this.#states.set(actionId, IDLE);
-		return true;
+		const cycle = this.#cycle(target.id);
+		await target.setImage(renderBreakTimerKey(cycle.view(Date.now()), cycle.intervalMs));
 	}
 
 	#cancelPendingInterval(actionId: string): void {
@@ -165,7 +139,13 @@ export class BreakTimer extends SingletonAction<BreakTimerSettings> {
 		}
 	}
 
-	#intervalMs(actionId: string): number {
-		return (this.#intervals.get(actionId) ?? normalizeIntervalMinutes(undefined)) * 60_000;
+	#cycle(actionId: string): BreakTimerCycle {
+		let cycle = this.#cycles.get(actionId);
+		if (cycle === undefined) {
+			cycle = new BreakTimerCycle();
+			this.#cycles.set(actionId, cycle);
+		}
+
+		return cycle;
 	}
 }

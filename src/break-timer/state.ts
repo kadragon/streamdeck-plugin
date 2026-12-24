@@ -63,3 +63,54 @@ export function pressBreakTimer(state: BreakTimerState, intervalMs: number, now:
 			return { phase: "running", endsAt: now + view.remainingMs };
 	}
 }
+
+/**
+ * One key's timer: its state, the interval it counts from, and the rules that tie the two together.
+ *
+ * It takes the caller's clock and schedules nothing, so the action keeps only visibility, ticks, and drawing.
+ */
+export class BreakTimerCycle {
+	#state: BreakTimerState = IDLE;
+	#intervalMinutes?: number;
+
+	/**
+	 * Applies an interval from the key's settings, resetting the timer when it differs from the one in use.
+	 *
+	 * @returns `true` when the timer was reset.
+	 */
+	applyInterval(value: unknown): boolean {
+		const minutes = normalizeIntervalMinutes(value);
+		const previous = this.#intervalMinutes;
+		this.#intervalMinutes = minutes;
+		if (previous === undefined || previous === minutes) {
+			return false;
+		}
+
+		// A new interval would make a countdown from the old one misleading, so start over.
+		this.#state = IDLE;
+		return true;
+	}
+
+	press(now: number): void {
+		this.#state = pressBreakTimer(this.#state, this.intervalMs, now);
+	}
+
+	/** What the key shows now. An expired countdown settles into `break` here, which only a press leaves. */
+	view(now: number): BreakTimerView {
+		const view = resolveBreakTimer(this.#state, now);
+		if (view.phase === "break") {
+			this.#state = view;
+		}
+
+		return view;
+	}
+
+	/** Whether the face still changes with the clock; an expired countdown counts until it is viewed. */
+	get running(): boolean {
+		return this.#state.phase === "running";
+	}
+
+	get intervalMs(): number {
+		return (this.#intervalMinutes ?? DEFAULT_INTERVAL_MINUTES) * 60_000;
+	}
+}

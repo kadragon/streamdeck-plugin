@@ -1,6 +1,6 @@
 import type { BreakTimerView } from "./break-timer/state";
 import type { HcAgentStatusReading, HcDisplayMode } from "./hc/status";
-import { isPlausibleReading, normalizeDiskDrive, type SystemMetricKind } from "./metrics/types";
+import { isPlausibleReading, normalizeDiskDrive, SYSTEM_METRIC_UNITS, type SystemMetricKind, type SystemMetricUnit } from "./metrics/types";
 import type { UsageSource } from "./usage/types";
 
 export type { SystemMetricKind } from "./metrics/types";
@@ -104,7 +104,7 @@ export type KeyFace = {
 export type SystemMonitorFace = {
 	metric: SystemMetricKind;
 	value?: number;
-	unit?: "percent" | "mbps" | "watts";
+	unit?: SystemMetricUnit;
 	usagePercent?: number;
 	temperatureC?: number;
 	status?: "ready" | "missing" | "stale" | "unsupported";
@@ -150,7 +150,7 @@ ${renderCaption(face.caption ?? "", captionColor)}
 export function renderSystemMonitor(face: SystemMonitorFace): string {
 	const value = face.value ?? face.usagePercent;
 	const usageColor = isSystemValue(face.metric, value) ? "#F2F4F7" : SYSTEM_UNAVAILABLE_COLOR;
-	const temperature = temperaturePalette(face.temperatureC, face.metric, face.status);
+	const temperature = temperaturePalette(face);
 	const headerLabel = systemHeaderLabel(face.metric, face.gpuIndex, face.diskDrive);
 
 	return keyImage(temperature.background, `<rect x="8" y="8" width="128" height="128" rx="14" fill="#0B1220" opacity="0.52" stroke="${temperature.accent}" stroke-width="2"/>
@@ -159,7 +159,7 @@ export function renderSystemMonitor(face: SystemMonitorFace): string {
 ${renderSystemValue(face.metric, value, face.unit, usageColor, face.status)}
 ${renderSystemGauge(face.metric, value, systemMonitorAccent(face), face.status)}
 ${renderSystemStatus(face.status)}
-${renderSystemTemperature(face.metric, face.temperatureC, face.status)}
+${renderSystemTemperature(face, temperature.accent)}
 </g>`);
 }
 
@@ -285,10 +285,10 @@ export function formatSystemMetric(metric: SystemMetricKind, value: number | und
 		return "--";
 	}
 
-	if (unit === "mbps" || metric === "network") {
+	if (unit === "mbps" || SYSTEM_METRIC_UNITS[metric] === "mbps") {
 		return `${formatDecimal(value)} Mbps`;
 	}
-	if (unit === "watts" || metric === "gpu-power") {
+	if (unit === "watts" || SYSTEM_METRIC_UNITS[metric] === "watts") {
 		return `${formatDecimal(value)} W`;
 	}
 
@@ -303,16 +303,13 @@ export function formatSystemMetric(metric: SystemMetricKind, value: number | und
 export function systemMonitorAccent(face: SystemMonitorFace): string {
 	// A stale reading keeps its magnitude but loses the ready accent, so an old value can never be read
 	// as a current one on either face.
-	return face.status === "stale" ? STALE_COLOR : temperaturePalette(face.temperatureC, face.metric, face.status).accent;
+	return face.status === "stale" ? STALE_COLOR : temperaturePalette(face).accent;
 }
 
 /** Temperature caption for the dial's header row, or `""` when the metric reports none. */
 export function formatSystemTemperature(face: SystemMonitorFace): string {
-	if (!hasTemperatureChannel(face.metric) || face.status === "unsupported" || !isPlausibleReading("celsius", face.temperatureC)) {
-		return "";
-	}
-
-	return `${Math.round(face.temperatureC)}°C`;
+	const temperature = shownTemperature(face);
+	return temperature === undefined ? "" : `${Math.round(temperature)}°C`;
 }
 
 /** Status caption shared by both faces, or `""` when the reading needs no annotation. */
@@ -329,7 +326,7 @@ export function systemMetricProgress(metric: SystemMetricKind, value: number | u
 }
 
 function isSystemValue(metric: SystemMetricKind, value: number | undefined): value is number {
-	return isPlausibleReading(metric === "network" ? "mbps" : metric === "gpu-power" ? "watts" : "percent", value);
+	return isPlausibleReading(SYSTEM_METRIC_UNITS[metric], value);
 }
 
 function renderSystemValue(metric: SystemMetricKind, value: number | undefined, unit: SystemMonitorFace["unit"], color: string, status: SystemMonitorFace["status"]): string {
@@ -357,12 +354,13 @@ function renderSystemGauge(metric: SystemMetricKind, value: number | undefined, 
 }
 
 /** Draws the measured temperature as a chip, on the metrics that carry one. */
-function renderSystemTemperature(metric: SystemMetricKind, value: number | undefined, status: SystemMonitorFace["status"]): string {
-	if (!hasTemperatureChannel(metric) || status === "unsupported" || !isPlausibleReading("celsius", value)) {
+function renderSystemTemperature(face: SystemMonitorFace, color: string): string {
+	const temperature = shownTemperature(face);
+	if (temperature === undefined) {
 		return "";
 	}
 
-	return `<text x="130" y="${SYSTEM_FOOTER_BASELINE}" fill="${temperatureColor(value)}" font-size="14" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums" font-feature-settings="'tnum'">${Math.round(value)}&#176;</text>`;
+	return `<text x="130" y="${SYSTEM_FOOTER_BASELINE}" fill="${color}" font-size="14" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums" font-feature-settings="'tnum'">${Math.round(temperature)}&#176;</text>`;
 }
 
 /** The metrics whose reading is accompanied by a temperature sensor. */
@@ -370,15 +368,22 @@ function hasTemperatureChannel(metric: SystemMetricKind): boolean {
 	return metric === "cpu" || metric === "gpu";
 }
 
-function temperatureColor(value: number): string {
-	return value >= 80 ? DANGER_COLOR : value >= 60 ? SYSTEM_AMBER_COLOR : SYSTEM_GOOD_COLOR;
+/**
+ * The temperature a face may show, or `undefined` when the metric has no sensor or the reading is unusable.
+ *
+ * The key chip, the dial caption, and the backdrop all ask here, so none can show a temperature another hides.
+ */
+function shownTemperature({ metric, temperatureC, status }: SystemMonitorFace): number | undefined {
+	return hasTemperatureChannel(metric) && status !== "unsupported" && isPlausibleReading("celsius", temperatureC) ? temperatureC : undefined;
 }
 
-function temperaturePalette(value: number | undefined, metric: SystemMetricKind, status: SystemMonitorFace["status"]): { background: string; accent: string } {
-	if (!hasTemperatureChannel(metric)) {
-		return { background: SYSTEM_NEUTRAL_BACKGROUND, accent: status === "unsupported" ? SYSTEM_UNAVAILABLE_COLOR : SYSTEM_NEUTRAL_COLOR };
+function temperaturePalette(face: SystemMonitorFace): { background: string; accent: string } {
+	if (!hasTemperatureChannel(face.metric)) {
+		return { background: SYSTEM_NEUTRAL_BACKGROUND, accent: face.status === "unsupported" ? SYSTEM_UNAVAILABLE_COLOR : SYSTEM_NEUTRAL_COLOR };
 	}
-	if (!isPlausibleReading("celsius", value) || status === "unsupported") {
+
+	const value = shownTemperature(face);
+	if (value === undefined) {
 		return { background: SYSTEM_UNAVAILABLE_BACKGROUND, accent: SYSTEM_UNAVAILABLE_COLOR };
 	}
 
