@@ -344,6 +344,66 @@ test("Codex rollout picks the window closest to a week and ignores burst windows
 	});
 });
 
+/** Writes a rollout started at `startHour` on 2026-08-09 and last written with its newest observation. */
+async function writeSession(directory: string, startHour: number, observations: [usedPercent: number, timestamp: string][]): Promise<void> {
+	const file = path.join(directory, `rollout-2026-08-09T${String(startHour).padStart(2, "0")}-00-00-test.jsonl`);
+	await fs.writeFile(file, observations.map(([usedPercent, timestamp]) => JSON.stringify({
+		timestamp,
+		payload: { rate_limits: { primary: { used_percent: usedPercent, window_minutes: 10080 } } }
+	})).join("\n"));
+	const writtenAt = new Date(observations[observations.length - 1][1]);
+	await fs.utimes(file, writtenAt, writtenAt);
+}
+
+test("Codex rollout re-reads an older session that keeps growing after a newer one started", async () => {
+	await withCodexDirectory(async (directory) => {
+		const read = () => readCodexUsage(directory, { now: NOW, authPath: path.join(directory, "absent-auth.json") });
+		await writeSession(directory, 8, [[10, "2026-08-09T08:30:00.000Z"]]);
+		await writeSession(directory, 9, [[11, "2026-08-09T09:00:00.000Z"]]);
+		assert.equal((await read()).usedPercent, 11);
+
+		await writeSession(directory, 8, [[10, "2026-08-09T08:30:00.000Z"], [30, "2026-08-09T09:30:00.000Z"]]);
+		assert.equal((await read()).usedPercent, 30);
+	});
+});
+
+test("Codex rollout finds a resumed session behind twelve later-started ones", async () => {
+	await withCodexDirectory(async (directory) => {
+		await writeSession(directory, 0, [[50, "2026-08-09T20:00:00.000Z"]]);
+		for (let hour = 1; hour <= 12; hour++) {
+			await writeSession(directory, hour, [[5, `2026-08-09T${String(hour).padStart(2, "0")}:30:00.000Z`]]);
+		}
+
+		const reading = await readCodexUsage(directory, { now: NOW, authPath: path.join(directory, "absent-auth.json") });
+		assert.equal(reading.usedPercent, 50);
+	});
+});
+
+test("Codex rollout keeps recent samples of other sessions when a resumed one spans a long gap", async () => {
+	await withCodexDirectory(async (directory) => {
+		await writeSession(directory, 1, [[5, "2026-08-09T01:00:00.000Z"], [30, "2026-08-09T20:00:00.000Z"]]);
+		await writeSession(directory, 18, [[20, "2026-08-09T18:30:00.000Z"], [28, "2026-08-09T19:30:00.000Z"]]);
+
+		const reading = await readCodexUsage(directory, { now: NOW, authPath: path.join(directory, "absent-auth.json") });
+		assert.equal(reading.usedPercent, 30);
+		assert.deepEqual(reading.history.map((sample) => sample.usedPercent), [5, 20, 28]);
+	});
+});
+
+test("Codex rollout tails are not re-read while every session is idle", async (t) => {
+	await withCodexDirectory(async (directory) => {
+		const read = () => readCodexUsage(directory, { now: NOW, authPath: path.join(directory, "absent-auth.json") });
+		await writeSession(directory, 8, [[10, "2026-08-09T08:30:00.000Z"]]);
+		await writeSession(directory, 9, [[11, "2026-08-09T09:00:00.000Z"]]);
+
+		const open = t.mock.method(fs, "open");
+		await read();
+		assert.equal(open.mock.callCount(), 2);
+		await read();
+		assert.equal(open.mock.callCount(), 2);
+	});
+});
+
 test("Codex API falls back to the rollout when the percentage is unusable", async () => {
 	await withCodexDirectory(async (directory) => {
 		const authPath = await writeAuth(directory, new Date("2026-08-20T00:00:00.000Z"));
