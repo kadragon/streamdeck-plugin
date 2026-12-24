@@ -15,13 +15,13 @@
     "type": "module",
     "devDependencies": {
         "@elgato/cli": "^1.10.7",
-        "@rollup/plugin-commonjs": "^29.1.1",
+        "@rollup/plugin-commonjs": "^29.1.2",
         "@rollup/plugin-node-resolve": "^16.1.0",
         "@rollup/plugin-terser": "^1.1.0",
         "@rollup/plugin-typescript": "^12.4.0",
         "@tsconfig/node20": "^20.1.11",
         "@types/node": "~26.6.12",
-        "rollup": "^4.71.0",
+        "rollup": "^5.1.0",
         "tslib": "^2.9.1",
         "tsx": "^4.23.16",
         "typescript": "^6.0.3"
