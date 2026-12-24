@@ -143,7 +143,7 @@ async function readRolloutUsage(sessionsDir: string): Promise<UsageReading> {
 		return cached.reading;
 	}
 
-	const observations: Observation[] = [];
+	let observations: Observation[] = [];
 
 	for (const file of files) {
 		// Files are scanned most recently written first, and none holds an observation newer than its
@@ -155,7 +155,9 @@ async function readRolloutUsage(sessionsDir: string): Promise<UsageReading> {
 			break;
 		}
 
-		observations.push(...(await readRolloutTail(file.path)));
+		// Trimmed on every pass, not once at the end: a resumed session's day-old sample would otherwise
+		// stretch the collected span and stop the scan before the recent samples of other sessions.
+		observations = withinLookback([...observations, ...(await readRolloutTail(file.path))]);
 	}
 
 	if (observations.length === 0) {
@@ -190,6 +192,14 @@ function currentWindowSpan(observations: Observation[]): number {
 	}
 
 	return samples[samples.length - 1].at.getTime() - samples[0].at.getTime();
+}
+
+/**
+ * Drops observations too old, relative to the newest one, to inform a recent burn rate.
+ */
+function withinLookback(observations: Observation[]): Observation[] {
+	const latest = latestTime(observations);
+	return observations.filter(({ at }) => latest - at.getTime() <= MAX_LOOKBACK_MS);
 }
 
 /**

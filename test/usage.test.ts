@@ -386,7 +386,27 @@ test("Codex rollout keeps recent samples of other sessions when a resumed one sp
 
 		const reading = await readCodexUsage(directory, { now: NOW, authPath: path.join(directory, "absent-auth.json") });
 		assert.equal(reading.usedPercent, 30);
-		assert.deepEqual(reading.history.map((sample) => sample.usedPercent), [5, 20, 28]);
+		assert.deepEqual(reading.history.map((sample) => sample.usedPercent), [20, 28]);
+	});
+});
+
+test("Codex rollout burn rate ignores a resumed session's day-old sample", async () => {
+	await withCodexDirectory(async (directory) => {
+		await writeSession(directory, 1, [[10, "2026-08-08T10:00:00.000Z"], [25, "2026-08-09T19:00:00.000Z"]]);
+		await writeSession(directory, 18, [[20, "2026-08-09T18:00:00.000Z"], [30, "2026-08-09T20:00:00.000Z"]]);
+
+		const reading = await readCodexUsage(directory, { now: NOW, authPath: path.join(directory, "absent-auth.json") });
+		assert.equal(projectExhaustion(reading, NOW)?.percentPerHour, 5);
+	});
+});
+
+test("Codex rollout scan is not cut short by a resumed session's day-old sample", async () => {
+	await withCodexDirectory(async (directory) => {
+		await writeSession(directory, 1, [[10, "2026-08-08T10:00:00.000Z"], [29, "2026-08-09T19:50:00.000Z"], [30, "2026-08-09T20:00:00.000Z"]]);
+		await writeSession(directory, 17, [[15, "2026-08-09T17:00:00.000Z"], [18, "2026-08-09T17:30:00.000Z"]]);
+
+		const reading = await readCodexUsage(directory, { now: NOW, authPath: path.join(directory, "absent-auth.json") });
+		assert.deepEqual(reading.history.map((sample) => sample.usedPercent), [15, 18, 29]);
 	});
 });
 
