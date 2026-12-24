@@ -24,6 +24,24 @@ const READING_RANGES = {
 
 export type ReadingUnit = keyof typeof READING_RANGES;
 
+/** Unit a metric's value is measured in; Celsius only ever accompanies a value. */
+export type SystemMetricUnit = Exclude<ReadingUnit, "celsius">;
+
+/**
+ * The unit of each metric, stated once for the reader that labels a value and the renderer that judges it.
+ *
+ * A complete table rather than a default, so a new metric cannot silently count as a percentage.
+ */
+export const SYSTEM_METRIC_UNITS: Record<SystemMetricKind, SystemMetricUnit> = {
+	cpu: "percent",
+	gpu: "percent",
+	memory: "percent",
+	disk: "percent",
+	network: "mbps",
+	"gpu-memory": "percent",
+	"gpu-power": "watts"
+};
+
 /**
  * Tells whether a reading is finite and plausible for its unit.
  *

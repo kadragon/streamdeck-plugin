@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
-import { isPlausibleReading, normalizeDiskDrive, type ReadingUnit, type SystemMetricKind } from "./types";
+import { isPlausibleReading, normalizeDiskDrive, SYSTEM_METRIC_UNITS, type ReadingUnit, type SystemMetricKind, type SystemMetricUnit } from "./types";
 
 const execFileAsync = promisify(execFile);
 
@@ -48,7 +48,7 @@ export type SystemMetrics = {
 
 export type SystemMetricReading = {
 	value?: number;
-	unit: "percent" | "mbps" | "watts";
+	unit: SystemMetricUnit;
 	temperatureC?: number;
 };
 
@@ -213,36 +213,37 @@ export function parseNvidiaMetrics(stdout: string): NvidiaGpuMetrics[] {
 }
 
 export function selectSystemMetric(metrics: SystemMetrics, metric: SystemMetricKind, gpuIndex: number, diskDrive?: string): SystemMetricReading {
+		const unit = SYSTEM_METRIC_UNITS[metric];
 		if (metric === "cpu") {
 			// Package sensor first; the ACPI chassis zone is only a stand-in when LHM/OHM is not running.
-			return { value: metrics.cpuUsagePercent, unit: "percent", temperatureC: metrics.cpuPackageTemperatureC ?? metrics.systemTemperatureC };
+			return { value: metrics.cpuUsagePercent, unit, temperatureC: metrics.cpuPackageTemperatureC ?? metrics.systemTemperatureC };
 		}
 		if (metric === "gpu") {
 			const gpu = metrics.gpus.find((candidate) => candidate.index === gpuIndex);
-			return { value: gpu?.usagePercent, unit: "percent", temperatureC: gpu?.temperatureC };
+			return { value: gpu?.usagePercent, unit, temperatureC: gpu?.temperatureC };
 		}
 		if (metric === "memory") {
-			return { value: metrics.memoryUsagePercent, unit: "percent" };
+			return { value: metrics.memoryUsagePercent, unit };
 		}
 		if (metric === "disk") {
 			const scope = normalizeDiskDrive(diskDrive);
 			if (scope === undefined) {
-				return { value: metrics.diskUsagePercent, unit: "percent" };
+				return { value: metrics.diskUsagePercent, unit };
 			}
 
 			// A drive that is no longer present leaves the value unavailable rather than silently
 			// falling back to the aggregate, which would misreport a scoped key as healthy.
 			const drive = metrics.disks.find((candidate) => normalizeDiskDrive(candidate.id) === scope);
-			return { value: drive?.usagePercent, unit: "percent" };
+			return { value: drive?.usagePercent, unit };
 		}
 		if (metric === "network") {
-			return { value: metrics.networkMbps, unit: "mbps" };
+			return { value: metrics.networkMbps, unit };
 		}
 
 		const gpu = metrics.gpus.find((candidate) => candidate.index === gpuIndex);
 		return {
 			value: metric === "gpu-memory" ? gpu?.memoryUsagePercent : gpu?.powerW,
-			unit: metric === "gpu-memory" ? "percent" : "watts"
+			unit
 		};
 }
 

@@ -1,6 +1,6 @@
 import type { BreakTimerView } from "./break-timer/state";
 import type { HcAgentStatusReading, HcDisplayMode } from "./hc/status";
-import { isPlausibleReading, normalizeDiskDrive, type SystemMetricKind } from "./metrics/types";
+import { isPlausibleReading, normalizeDiskDrive, SYSTEM_METRIC_UNITS, type SystemMetricKind, type SystemMetricUnit } from "./metrics/types";
 import type { UsageSource } from "./usage/types";
 
 export type { SystemMetricKind } from "./metrics/types";
@@ -104,7 +104,7 @@ export type KeyFace = {
 export type SystemMonitorFace = {
 	metric: SystemMetricKind;
 	value?: number;
-	unit?: "percent" | "mbps" | "watts";
+	unit?: SystemMetricUnit;
 	usagePercent?: number;
 	temperatureC?: number;
 	status?: "ready" | "missing" | "stale" | "unsupported";
@@ -285,10 +285,10 @@ export function formatSystemMetric(metric: SystemMetricKind, value: number | und
 		return "--";
 	}
 
-	if (unit === "mbps" || metric === "network") {
+	if (unit === "mbps" || SYSTEM_METRIC_UNITS[metric] === "mbps") {
 		return `${formatDecimal(value)} Mbps`;
 	}
-	if (unit === "watts" || metric === "gpu-power") {
+	if (unit === "watts" || SYSTEM_METRIC_UNITS[metric] === "watts") {
 		return `${formatDecimal(value)} W`;
 	}
 
@@ -326,7 +326,7 @@ export function systemMetricProgress(metric: SystemMetricKind, value: number | u
 }
 
 function isSystemValue(metric: SystemMetricKind, value: number | undefined): value is number {
-	return isPlausibleReading(metric === "network" ? "mbps" : metric === "gpu-power" ? "watts" : "percent", value);
+	return isPlausibleReading(SYSTEM_METRIC_UNITS[metric], value);
 }
 
 function renderSystemValue(metric: SystemMetricKind, value: number | undefined, unit: SystemMonitorFace["unit"], color: string, status: SystemMonitorFace["status"]): string {
