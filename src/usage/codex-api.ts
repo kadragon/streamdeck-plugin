@@ -15,7 +15,7 @@ const ORIGINATOR = "codex_cli_rs";
 const USER_AGENT = "codex_cli_rs/0.147.0";
 
 /** A refresh must never outlive its own tick, so the request is abandoned after this long. */
-const DEFAULT_TIMEOUT_MS = 5000;
+const REQUEST_TIMEOUT_MS = 5000;
 
 /** Shortest gap between two requests, whatever refresh interval the keys are set to. Codex CLI polls at this rate. */
 const MIN_REFETCH_MS = 60 * 1000;
@@ -86,14 +86,18 @@ function describeError(err: unknown): string {
 }
 
 /**
- * Options for {@link fetchCodexUsage}.
+ * Options for one Codex usage read, taken whole by both the endpoint client and the reader in front of it.
  */
-export type CodexApiOptions = {
-	/** Caller-supplied clock; the response carries no observation time and readers may not invent one. */
+export type CodexUsageOptions = {
+	/**
+	 * Caller's clock, required because the response carries no observation time and a reader may not
+	 * invent one. It is not optional: an omitted clock used to disable the endpoint silently, with no
+	 * type error and no log.
+	 */
 	now: Date;
+	/** Credentials location and HTTP transport, overridden by tests so they never touch the network. */
 	authPath?: string;
 	fetchImpl?: typeof fetch;
-	timeoutMs?: number;
 	/**
 	 * Reports why a request produced no reading. Called once per live attempt, never on a cache hit,
 	 * so the existing backoff also caps how often a persistent failure is reported.
@@ -202,9 +206,9 @@ function reuseWindowMs(failures: number): number {
  * Every failure mode — missing credentials, non-200, network error, timeout, unparseable or invalid
  * body — collapses to `undefined` so the caller can fall back to the rollout files unchanged. This is
  * a best-effort freshness improvement, never a new way for a refresh to fail. The reason is handed to
- * {@link CodexApiOptions.onFailure} so the fallback is diagnosable rather than silent.
+ * {@link CodexUsageOptions.onFailure} so the fallback is diagnosable rather than silent.
  */
-export async function fetchCodexUsage(options: CodexApiOptions): Promise<CodexApiUsage | undefined> {
+export async function fetchCodexUsage(options: CodexUsageOptions): Promise<CodexApiUsage | undefined> {
 	if (cache !== undefined && options.now.getTime() - cache.at.getTime() < reuseWindowMs(cache.failures)) {
 		return cache.value;
 	}
@@ -228,7 +232,7 @@ export async function fetchCodexUsage(options: CodexApiOptions): Promise<CodexAp
 /**
  * Performs one usage request, absorbing every failure into a reported reason.
  */
-async function requestCodexUsage(options: CodexApiOptions): Promise<{ value?: CodexApiUsage; failure?: CodexApiFailure }> {
+async function requestCodexUsage(options: CodexUsageOptions): Promise<{ value?: CodexApiUsage; failure?: CodexApiFailure }> {
 	const auth = await readCodexAuth(options.authPath ?? defaultAuthPath(), options.now);
 	if (auth === undefined) {
 		return { failure: { kind: "no-credentials" } };
@@ -256,7 +260,7 @@ async function requestCodexUsage(options: CodexApiOptions): Promise<{ value?: Co
 			// `authorization` is stripped across origins but `chatgpt-account-id` is not, so a redirect
 			// would hand the account id to whatever host answered. The endpoint has no reason to redirect.
 			redirect: "error",
-			signal: AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS)
+			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
 		});
 	} catch (err) {
 		return { failure: { kind: "network-error", message: describeError(err) } };

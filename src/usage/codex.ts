@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { currentWindowSamples } from "./burn-rate";
-import { fetchCodexUsage, type CodexApiFailure } from "./codex-api";
+import { fetchCodexUsage, type CodexUsageOptions } from "./codex-api";
 import { pickWeeklyWindow } from "./codex-window";
 import { NoUsageDataError, isUsagePercent, parseResetTimestamp, parseUsageTimestamp, type UsageReading, type UsageSample } from "./types";
 
@@ -49,24 +49,6 @@ type RolloutFile = {
 let cached: { fingerprint: string; reading: UsageReading } | undefined;
 
 /**
- * Options for {@link readCodexUsage}.
- */
-export type CodexUsageOptions = {
-	/**
-	 * Caller's clock, required because the usage endpoint's response carries no observation time and a
-	 * reader may not invent one. It is not optional: an omitted clock used to disable the endpoint
-	 * silently, with no type error and no log.
-	 */
-	now: Date;
-	/** Credentials location and HTTP transport, overridden by tests so they never touch the network. */
-	authPath?: string;
-	fetchImpl?: typeof fetch;
-	timeoutMs?: number;
-	/** Reports why the endpoint produced no reading, once per live attempt; never on a cache hit. */
-	onFailure?: (failure: CodexApiFailure) => void;
-};
-
-/**
  * Reads the weekly rate-limit percentage Codex reports, preferring the live usage endpoint.
  *
  * The rollout files only gain an observation when the user actually runs Codex, so after a few idle days
@@ -88,14 +70,8 @@ export async function readCodexUsage(
 		rolloutError = err;
 	}
 
-	const now = options.now;
-	const api = await fetchCodexUsage({
-		now,
-		authPath: options.authPath,
-		fetchImpl: options.fetchImpl,
-		timeoutMs: options.timeoutMs,
-		onFailure: options.onFailure
-	});
+	const { now } = options;
+	const api = await fetchCodexUsage(options);
 
 	if (api !== undefined) {
 		// Every rollout observation is older than the endpoint's answer, so all of them — the latest
