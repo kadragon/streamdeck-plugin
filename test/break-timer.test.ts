@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 
+import type { DidReceiveSettingsEvent, KeyDownEvent, WillAppearEvent, WillDisappearEvent } from "@elgato/streamdeck";
+
+import { BreakTimer } from "../src/actions/break-timer";
 import { DEFAULT_INTERVAL_MINUTES, IDLE, normalizeIntervalMinutes, pressBreakTimer, resolveBreakTimer } from "../src/break-timer/state";
 
 const MINUTE = 60_000;
@@ -62,4 +65,97 @@ test("interval minutes accept integers 1-180 and fall back to the default otherw
 	assert.equal(normalizeIntervalMinutes("1e2"), 25);
 	assert.equal(normalizeIntervalMinutes("0x1F"), 25);
 	assert.equal(normalizeIntervalMinutes("60.0"), 25);
+});
+
+/** One break timer key on a fake deck and a fake clock; `faces` records what the key drew. */
+function breakTimerKey(t: TestContext) {
+	t.mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"], now: 0 });
+	const timer = new BreakTimer();
+	const faces: string[] = [];
+	const key = {
+		id: "break",
+		isKey: () => true,
+		setTitle: async () => {},
+		setImage: async (image: string) => { faces.push(decodeURIComponent(image)); }
+	};
+	const visible: unknown[] = [];
+	Object.defineProperty(timer, "actions", { get: () => visible });
+	const event = (intervalMinutes?: number | string) => ({ action: key, payload: { settings: { intervalMinutes } } });
+	return {
+		faces,
+		show: async (minutes?: number | string) => {
+			visible.push(key);
+			await timer.onWillAppear(event(minutes) as unknown as WillAppearEvent<object>);
+		},
+		hide: () => {
+			visible.length = 0;
+			timer.onWillDisappear(event() as unknown as WillDisappearEvent<object>);
+		},
+		configure: (minutes?: number | string) => timer.onDidReceiveSettings(event(minutes) as unknown as DidReceiveSettingsEvent<object>),
+		press: () => timer.onKeyDown(event() as unknown as KeyDownEvent<object>)
+	};
+}
+
+test("a key draws its interval and counts down only while it runs", async (t) => {
+	const key = breakTimerKey(t);
+	await key.show("10");
+	assert.match(key.faces.at(-1)!, />READY<[\s\S]*>10:00</);
+	t.mock.timers.tick(3_000);
+	assert.equal(key.faces.length, 1);
+
+	await key.press();
+	t.mock.timers.tick(1_000);
+	assert.match(key.faces.at(-1)!, />FOCUS<[\s\S]*>9:59</);
+
+	await key.press();
+	const drawn = key.faces.length;
+	t.mock.timers.tick(5_000);
+	assert.equal(key.faces.length, drawn);
+	assert.match(key.faces.at(-1)!, />PAUSED<[\s\S]*>9:59</);
+});
+
+test("an expired key draws its break face once and waits for a press", async (t) => {
+	const key = breakTimerKey(t);
+	await key.show(1);
+	await key.press();
+	t.mock.timers.tick(MINUTE);
+	assert.match(key.faces.at(-1)!, />BREAK</);
+
+	const drawn = key.faces.length;
+	t.mock.timers.tick(MINUTE);
+	assert.equal(key.faces.length, drawn);
+
+	await key.press();
+	assert.match(key.faces.at(-1)!, />FOCUS<[\s\S]*>1:00</);
+});
+
+test("a countdown survives a page switch unless the interval changed meanwhile", async (t) => {
+	const key = breakTimerKey(t);
+	await key.show(10);
+	await key.press();
+	key.hide();
+	t.mock.timers.tick(2 * MINUTE);
+	await key.show("10");
+	assert.match(key.faces.at(-1)!, />FOCUS<[\s\S]*>8:00</);
+
+	key.hide();
+	await key.show(20);
+	assert.match(key.faces.at(-1)!, />READY<[\s\S]*>20:00</);
+});
+
+test("only the settled interval resets a running key", async (t) => {
+	const key = breakTimerKey(t);
+	await key.show(25);
+	await key.press();
+
+	// Retyping the same number passes through "2" but settles on the interval already in use.
+	key.configure("2");
+	t.mock.timers.tick(1_000);
+	key.configure("25");
+	t.mock.timers.tick(2_000);
+	assert.match(key.faces.at(-1)!, />FOCUS<[\s\S]*>24:57</);
+
+	key.configure("30");
+	t.mock.timers.tick(2_000);
+	assert.match(key.faces.at(-1)!, />READY<[\s\S]*>30:00</);
 });
