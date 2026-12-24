@@ -324,6 +324,26 @@ test("Codex API picks the window closest to a week", async () => {
 	});
 });
 
+test("Codex rollout picks the window closest to a week and ignores burst windows", async () => {
+	await withCodexDirectory(async (directory) => {
+		const read = async (primary: unknown, secondary?: unknown) => {
+			await fs.writeFile(path.join(directory, "rollout-2026-08-06T12-00-00-test.jsonl"), JSON.stringify({
+				timestamp: "2026-08-09T00:00:00.000Z",
+				payload: { rate_limits: { primary, secondary } }
+			}));
+			return readCodexUsage(directory, { now: NOW, authPath: path.join(directory, "absent-auth.json") });
+		};
+		const daily = { used_percent: 90, window_minutes: 1440 };
+		const weekly = { used_percent: 33, window_minutes: 10080 };
+
+		assert.equal((await read(daily, weekly)).usedPercent, 33);
+		assert.equal((await read(weekly, daily)).usedPercent, 33);
+		// A day is the shortest window that counts; anything below it is a burst limit.
+		assert.equal((await read(null, daily)).usedPercent, 90);
+		await assert.rejects(() => read({ used_percent: 5, window_minutes: 1439 }, { used_percent: 5 }), NoUsageDataError);
+	});
+});
+
 test("Codex API falls back to the rollout when the percentage is unusable", async () => {
 	await withCodexDirectory(async (directory) => {
 		const authPath = await writeAuth(directory, new Date("2026-08-20T00:00:00.000Z"));

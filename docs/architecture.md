@@ -26,6 +26,7 @@ src/usage/types.ts             # Reading/sample contracts and no-data error
 src/usage/burn-rate.ts         # Reset-aware burn-rate projection
 src/usage/claude.ts            # Claude snapshot/history file reader
 src/usage/codex.ts             # Codex rollout file reader and cache
+src/usage/codex-window.ts      # Weekly-window choice shared by the rollout and endpoint payloads
 scripts/statusline-usage-snapshot.sh
                                # Claude status-line stdin -> local snapshot/history
 com.kadragon.aiusage.sdPlugin/
