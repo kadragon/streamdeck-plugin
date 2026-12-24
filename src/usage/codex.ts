@@ -38,6 +38,13 @@ type Observation = {
 	at: Date;
 };
 
+/** A rollout file and the state it was in when listed. */
+type RolloutFile = {
+	path: string;
+	size: number;
+	mtimeMs: number;
+};
+
 /** The last rollout reading, kept so an untouched rollout set does not have to be re-read. */
 let cached: { fingerprint: string; reading: UsageReading } | undefined;
 
@@ -129,23 +136,26 @@ async function readRolloutUsage(sessionsDir: string): Promise<UsageReading> {
 
 	// While Codex sits idle the scan never accumulates enough span to stop early, so without this it
 	// would re-read every rollout tail — megabytes — on each refresh, forever, to reproduce a reading
-	// that cannot have changed. Codex only ever appends, so the newest rollout's size and mtime settle
-	// the question.
-	const fingerprint = await newestFingerprint(files[0]);
-	if (fingerprint !== undefined && cached?.fingerprint === fingerprint) {
+	// that cannot have changed. Codex only ever appends, so the sizes and mtimes of the files the scan
+	// may read settle the question. All of them count: any session, not just the newest, can grow.
+	const fingerprint = files.map((file) => `${file.path}:${file.size}:${file.mtimeMs}`).join("\n");
+	if (cached?.fingerprint === fingerprint) {
 		return cached.reading;
 	}
 
 	const observations: Observation[] = [];
 
 	for (const file of files) {
-		observations.push(...(await readRolloutTail(file)));
-
-		// Files are scanned newest first, so a wide enough span means older rollouts cannot improve it.
-		// The lookback bound stops the scan when usage has been flat and no span will ever accumulate.
-		if (currentWindowSpan(observations) >= TARGET_HISTORY_SPAN_MS || totalSpan(observations) >= MAX_LOOKBACK_MS) {
+		// Files are scanned most recently written first, and none holds an observation newer than its
+		// last write. So once a file was last written before the period of interest, neither it nor any
+		// later one can improve the reading. The collected span alone would not prove that: a resumed
+		// session covers a long time by itself while other sessions hold the samples in between.
+		const unreadAgeMs = latestTime(observations) - file.mtimeMs;
+		if (unreadAgeMs >= MAX_LOOKBACK_MS || (unreadAgeMs >= TARGET_HISTORY_SPAN_MS && currentWindowSpan(observations) >= TARGET_HISTORY_SPAN_MS)) {
 			break;
 		}
+
+		observations.push(...(await readRolloutTail(file.path)));
 	}
 
 	if (observations.length === 0) {
@@ -162,27 +172,9 @@ async function readRolloutUsage(sessionsDir: string): Promise<UsageReading> {
 		history: observations.slice(0, -1).map(({ at, usedPercent }) => ({ at, usedPercent }))
 	};
 
-	if (fingerprint !== undefined) {
-		cached = { fingerprint, reading };
-	}
+	cached = { fingerprint, reading };
 
 	return reading;
-}
-
-/**
- * Identifies the state of the newest rollout, so an unchanged one can be recognised without reading it.
- */
-async function newestFingerprint(file: string | undefined): Promise<string | undefined> {
-	if (file === undefined) {
-		return undefined;
-	}
-
-	try {
-		const { size, mtimeMs } = await fs.stat(file);
-		return `${file}:${size}:${mtimeMs}`;
-	} catch {
-		return undefined;
-	}
 }
 
 /**
@@ -201,24 +193,19 @@ function currentWindowSpan(observations: Observation[]): number {
 }
 
 /**
- * Time between the earliest and latest observation collected so far, resets included.
+ * Time of the newest observation collected so far, or `-Infinity` before there is one.
  */
-function totalSpan(observations: Observation[]): number {
-	if (observations.length < 2) {
-		return 0;
-	}
-
-	const times = observations.map((o) => o.at.getTime());
-	return Math.max(...times) - Math.min(...times);
+function latestTime(observations: Observation[]): number {
+	return observations.reduce((latest, { at }) => Math.max(latest, at.getTime()), -Infinity);
 }
 
 /**
  * Lists the most recently written rollout files, newest first.
  *
- * Rollout file names embed an ISO-8601 timestamp (`rollout-2026-07-31T17-14-31-<id>.jsonl`), so sorting
- * by name is equivalent to sorting by start time and avoids stat-ing every file.
+ * Resuming a session appends to its old file, so the start time in the file name says nothing about how
+ * recent its observations are; only the modification time does, at the price of a stat per file.
  */
-async function newestRollouts(sessionsDir: string): Promise<string[]> {
+async function newestRollouts(sessionsDir: string): Promise<RolloutFile[]> {
 	let entries: Dirent[];
 	try {
 		entries = await fs.readdir(sessionsDir, { encoding: "utf8", recursive: true, withFileTypes: true });
@@ -226,11 +213,28 @@ async function newestRollouts(sessionsDir: string): Promise<string[]> {
 		throw new NoUsageDataError(`Codex sessions directory not found: ${sessionsDir}`);
 	}
 
-	return entries
-		.filter((entry) => entry.isFile() && entry.name.startsWith("rollout-") && entry.name.endsWith(".jsonl"))
-		.sort((a, b) => b.name.localeCompare(a.name))
-		.slice(0, MAX_FILES_SCANNED)
-		.map((entry) => path.join(entry.parentPath, entry.name));
+	const files = await Promise.all(
+		entries
+			.filter((entry) => entry.isFile() && entry.name.startsWith("rollout-") && entry.name.endsWith(".jsonl"))
+			.map((entry) => statRollout(path.join(entry.parentPath, entry.name)))
+	);
+
+	return files
+		.filter((file): file is RolloutFile => file !== undefined)
+		.sort((a, b) => b.mtimeMs - a.mtimeMs || path.basename(b.path).localeCompare(path.basename(a.path)))
+		.slice(0, MAX_FILES_SCANNED);
+}
+
+/**
+ * Stats one rollout, or returns `undefined` when it disappeared after it was listed.
+ */
+async function statRollout(file: string): Promise<RolloutFile | undefined> {
+	try {
+		const { size, mtimeMs } = await fs.stat(file);
+		return { path: file, size, mtimeMs };
+	} catch {
+		return undefined;
+	}
 }
 
 /**
