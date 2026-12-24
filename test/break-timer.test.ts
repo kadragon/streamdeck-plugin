@@ -73,10 +73,15 @@ function breakTimerKey(t: TestContext) {
 	const timer = new BreakTimer();
 	const faces: string[] = [];
 	let failures = 0;
+	let titleFails = false;
 	const key = {
 		id: "break",
 		isKey: () => true,
-		setTitle: async () => {},
+		setTitle: async () => {
+			if (titleFails) {
+				throw new Error("title failed");
+			}
+		},
 		setImage: async (image: string) => {
 			if (failures > 0) {
 				failures -= 1;
@@ -91,6 +96,7 @@ function breakTimerKey(t: TestContext) {
 	return {
 		faces,
 		failDraws: (count: number) => { failures = count; },
+		failTitles: () => { titleFails = true; },
 		show: async (minutes?: number | string) => {
 			visible.push(key);
 			await timer.onWillAppear(event(minutes) as unknown as WillAppearEvent<object>);
@@ -164,6 +170,43 @@ test("a break face that fails to draw is retried until it shows, then left alone
 		await settle();
 	}
 	assert.equal(key.faces.length, drawn);
+});
+
+test("a failed title reset is logged and the face is still drawn", async (t) => {
+	const log = t.mock.method(streamDeck.logger, "error", () => {});
+	const key = breakTimerKey(t);
+	key.failTitles();
+	await key.show(10);
+	assert.match(key.faces.at(-1)!, />READY<[\s\S]*>10:00</);
+	assert.equal(log.mock.callCount(), 1);
+});
+
+test("a failed draw on appear is logged and retried by the ticker", async (t) => {
+	const log = t.mock.method(streamDeck.logger, "error", () => {});
+	const key = breakTimerKey(t);
+	key.failDraws(1);
+	await key.show(10);
+	assert.equal(key.faces.length, 0);
+	assert.equal(log.mock.callCount(), 1);
+
+	t.mock.timers.tick(1_000);
+	assert.match(key.faces.at(-1)!, />READY<[\s\S]*>10:00</);
+});
+
+test("a failed draw on press is logged and retried by the ticker", async (t) => {
+	const log = t.mock.method(streamDeck.logger, "error", () => {});
+	const key = breakTimerKey(t);
+	await key.show(10);
+	await key.press();
+
+	// The second press pauses the key, so only the failed draw makes the ticker visit it again.
+	key.failDraws(1);
+	await key.press();
+	assert.match(key.faces.at(-1)!, />FOCUS</);
+	assert.equal(log.mock.callCount(), 1);
+
+	t.mock.timers.tick(1_000);
+	assert.match(key.faces.at(-1)!, />PAUSED<[\s\S]*>10:00</);
 });
 
 test("a countdown survives a page switch unless the interval changed meanwhile", async (t) => {

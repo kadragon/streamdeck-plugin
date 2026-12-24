@@ -54,7 +54,7 @@ export class BreakTimer extends SingletonAction<BreakTimerSettings> {
 		this.#startTicker();
 		if (ev.action.isKey()) {
 			// The face carries all the text, so the native title would only overlap it.
-			await ev.action.setTitle("");
+			await ev.action.setTitle("").catch((err) => streamDeck.logger.error("break timer title update failed", err));
 			await this.#render(ev.action);
 		}
 	}
@@ -79,7 +79,7 @@ export class BreakTimer extends SingletonAction<BreakTimerSettings> {
 			setTimeout(() => {
 				this.#pendingIntervals.delete(target.id);
 				if (this.#cycle(target.id).applyInterval(intervalMinutes) && target.isKey()) {
-					this.#render(target).catch((err) => streamDeck.logger.error("break timer settings render failed", err));
+					void this.#render(target);
 				}
 			}, INTERVAL_SETTLE_MS)
 		);
@@ -112,15 +112,10 @@ export class BreakTimer extends SingletonAction<BreakTimerSettings> {
 		}
 	}
 
-	/** Renders the matching visible keys independently, so one failed key cannot stall the others. */
+	/** Renders the matching visible keys side by side; `#render` contains each key's own failure. */
 	async #renderEach(include: (actionId: string) => boolean): Promise<void> {
 		const keys = [...this.actions].filter((visible): visible is KeyAction<BreakTimerSettings> => visible.isKey() && include(visible.id));
-		const results = await Promise.allSettled(keys.map((key) => this.#render(key)));
-		for (const result of results) {
-			if (result.status === "rejected") {
-				streamDeck.logger.error("break timer render failed", result.reason);
-			}
-		}
+		await Promise.all(keys.map((key) => this.#render(key)));
 	}
 
 	/**
@@ -128,6 +123,9 @@ export class BreakTimer extends SingletonAction<BreakTimerSettings> {
 	 *
 	 * The view is resolved with no await before `setImage`, so a tick cannot paint a face computed
 	 * before a key press over the face the press just drew.
+	 *
+	 * A failed draw is logged and left to the ticker, never thrown: the SDK does not catch a rejected
+	 * event handler, so letting it out could terminate the plugin.
 	 */
 	async #render(target: KeyAction<BreakTimerSettings>): Promise<void> {
 		const cycle = this.#cycle(target.id);
@@ -138,7 +136,7 @@ export class BreakTimer extends SingletonAction<BreakTimerSettings> {
 			await target.setImage(renderBreakTimerKey(cycle.view(Date.now()), cycle.intervalMs));
 		} catch (err) {
 			this.#failedDraws.add(target.id);
-			throw err;
+			streamDeck.logger.error("break timer render failed", err);
 		}
 	}
 
