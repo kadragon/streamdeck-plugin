@@ -3,8 +3,6 @@ import type { HcAgentStatusReading, HcDisplayMode } from "./hc/status";
 import { isPlausibleReading, normalizeDiskDrive, SYSTEM_METRIC_UNITS, type SystemMetricKind, type SystemMetricUnit } from "./metrics/types";
 import type { UsageSource } from "./usage/types";
 
-export type { SystemMetricKind } from "./metrics/types";
-
 /** Stream Deck renders key images on a square canvas; 144px matches the @2x key size. */
 const SIZE = 144;
 
@@ -105,7 +103,6 @@ export type SystemMonitorFace = {
 	metric: SystemMetricKind;
 	value?: number;
 	unit?: SystemMetricUnit;
-	usagePercent?: number;
 	temperatureC?: number;
 	status?: "ready" | "missing" | "stale" | "unsupported";
 	/** Which NVIDIA GPU the reading came from; shown in the header only when it is not the default. */
@@ -148,16 +145,15 @@ ${renderCaption(face.caption ?? "", captionColor)}
 
 /** Builds a deterministic, local-only key face for the Windows System Monitor action. */
 export function renderSystemMonitor(face: SystemMonitorFace): string {
-	const value = face.value ?? face.usagePercent;
-	const usageColor = isSystemValue(face.metric, value) ? "#F2F4F7" : SYSTEM_UNAVAILABLE_COLOR;
+	const usageColor = isSystemValue(face.metric, face.value) ? "#F2F4F7" : SYSTEM_UNAVAILABLE_COLOR;
 	const temperature = temperaturePalette(face);
 	const headerLabel = systemHeaderLabel(face.metric, face.gpuIndex, face.diskDrive);
 
 	return keyImage(temperature.background, `<rect x="8" y="8" width="128" height="128" rx="14" fill="#0B1220" opacity="0.52" stroke="${temperature.accent}" stroke-width="2"/>
 <g font-family="${KEY_FONT_FAMILY}">
 <text x="72" y="${SYSTEM_HEADER_BASELINE}" fill="#F2F4F7" font-size="${fitFontSize(headerLabel.length, 21, 13)}" font-weight="700" text-anchor="middle" letter-spacing="1.2">${escapeText(headerLabel)}</text>
-${renderSystemValue(face.metric, value, face.unit, usageColor, face.status)}
-${renderSystemGauge(face.metric, value, systemMonitorAccent(face), face.status)}
+${renderSystemValue(face.metric, face.value, face.unit, usageColor, face.status)}
+${renderSystemGauge(face.metric, face.value, systemMonitorAccent(face), face.status)}
 ${renderSystemStatus(face.status)}
 ${renderSystemTemperature(face, temperature.accent)}
 </g>`);
