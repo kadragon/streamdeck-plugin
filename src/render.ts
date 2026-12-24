@@ -114,6 +114,16 @@ export type SystemMonitorFace = {
 	diskDrive?: string;
 };
 
+/** Frames one key face: a square canvas filled with the background, encoded as the data URI the SDK takes. */
+function keyImage(background: string, content: string): string {
+	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="0 0 ${SIZE} ${SIZE}">
+<rect width="${SIZE}" height="${SIZE}" fill="${background}"/>
+${content}
+</svg>`;
+
+	return `data:image/svg+xml;charset=utf8,${encodeURIComponent(svg)}`;
+}
+
 /**
  * Builds the key image as an inline SVG data URI.
  */
@@ -128,17 +138,12 @@ export function renderKey(face: KeyFace): string {
 	const numberColor = !hasReading ? "#6b7076" : face.danger ? DANGER_COLOR : brand.accent;
 	const captionColor = face.stale ? STALE_COLOR : face.warn ? DANGER_COLOR : "#9aa0a8";
 
-	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="0 0 ${SIZE} ${SIZE}">
-<rect width="${SIZE}" height="${SIZE}" fill="${brand.backdrop}"/>
-<g font-family="${KEY_FONT_FAMILY}" text-anchor="middle">
+	return keyImage(brand.backdrop, `<g font-family="${KEY_FONT_FAMILY}" text-anchor="middle">
 <text x="72" y="34" fill="${brand.accent}" font-size="19" font-weight="700" letter-spacing="2" opacity="${face.stale ? 0.6 : 1}">${escapeText(brand.label)}</text>
 ${face.stale ? `<circle cx="129" cy="24" r="4.5" fill="${STALE_COLOR}"/>` : ""}
 ${renderValue(hasReading, clamped, numberColor, face.stale === true)}
 ${renderCaption(face.caption ?? "", captionColor)}
-</g>
-</svg>`;
-
-	return `data:image/svg+xml;charset=utf8,${encodeURIComponent(svg)}`;
+</g>`);
 }
 
 /** Builds a deterministic, local-only key face for the Windows System Monitor action. */
@@ -148,19 +153,14 @@ export function renderSystemMonitor(face: SystemMonitorFace): string {
 	const temperature = temperaturePalette(face.temperatureC, face.metric, face.status);
 	const headerLabel = systemHeaderLabel(face.metric, face.gpuIndex, face.diskDrive);
 
-	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="0 0 ${SIZE} ${SIZE}">
-<rect width="${SIZE}" height="${SIZE}" fill="${temperature.background}"/>
-<rect x="8" y="8" width="128" height="128" rx="14" fill="#0B1220" opacity="0.52" stroke="${temperature.accent}" stroke-width="2"/>
+	return keyImage(temperature.background, `<rect x="8" y="8" width="128" height="128" rx="14" fill="#0B1220" opacity="0.52" stroke="${temperature.accent}" stroke-width="2"/>
 <g font-family="${KEY_FONT_FAMILY}">
 <text x="72" y="${SYSTEM_HEADER_BASELINE}" fill="#F2F4F7" font-size="${fitFontSize(headerLabel.length, 21, 13)}" font-weight="700" text-anchor="middle" letter-spacing="1.2">${escapeText(headerLabel)}</text>
 ${renderSystemValue(face.metric, value, face.unit, usageColor, face.status)}
 ${renderSystemGauge(face.metric, value, systemMonitorAccent(face), face.status)}
 ${renderSystemStatus(face.status)}
 ${renderSystemTemperature(face.metric, face.temperatureC, face.status)}
-</g>
-</svg>`;
-
-	return `data:image/svg+xml;charset=utf8,${encodeURIComponent(svg)}`;
+</g>`);
 }
 
 /** Renders the selected HC count, reserving dashes for an unavailable reading. */
@@ -171,15 +171,11 @@ export function renderHcAgentKey(mode: HcDisplayMode, reading: HcAgentStatusRead
 	const accent = isWaiting ? SYSTEM_AMBER_COLOR : SYSTEM_GOOD_COLOR;
 	const valueColor = count ? accent : "#F2F4F7";
 
-	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="0 0 ${SIZE} ${SIZE}">
-<rect width="${SIZE}" height="${SIZE}" fill="#0B1220"/>
-<rect x="8" y="8" width="128" height="128" rx="14" fill="${SYSTEM_NEUTRAL_BACKGROUND}" stroke="#29415D" stroke-width="2"/>
+	return keyImage("#0B1220", `<rect x="8" y="8" width="128" height="128" rx="14" fill="${SYSTEM_NEUTRAL_BACKGROUND}" stroke="#29415D" stroke-width="2"/>
 <g font-family="${KEY_FONT_FAMILY}" text-anchor="middle" font-weight="700">
 <text x="72" y="89" fill="${valueColor}" font-size="${fitFontSize(value.length, 72, 14)}">${value}</text>
 <text x="72" y="117" fill="${accent}" font-size="16">${isWaiting ? "WAITING" : "RUNNING"}</text>
-</g>
-</svg>`;
-	return `data:image/svg+xml;charset=utf8,${encodeURIComponent(svg)}`;
+</g>`);
 }
 
 /**
@@ -202,17 +198,12 @@ export function renderBreakTimerKey(view: BreakTimerView, intervalMs: number): s
 	const valueSize = view.phase === "break" ? fitFontSize(value.length, 22, 16) : fitFontSize(value.length, 44, 28);
 	const valueColor = view.phase === "idle" || view.phase === "paused" ? "#9AA0A8" : "#F2F4F7";
 
-	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="0 0 ${SIZE} ${SIZE}">
-<rect width="${SIZE}" height="${SIZE}" fill="${phase.background}"/>
-<rect x="8" y="8" width="128" height="128" rx="14" fill="#0B1220" opacity="0.52" stroke="${phase.accent}" stroke-width="2"/>
+	return keyImage(phase.background, `<rect x="8" y="8" width="128" height="128" rx="14" fill="#0B1220" opacity="0.52" stroke="${phase.accent}" stroke-width="2"/>
 <g font-family="${KEY_FONT_FAMILY}" text-anchor="middle">
 <text x="72" y="${SYSTEM_HEADER_BASELINE}" fill="${phase.accent}" font-size="21" font-weight="700" letter-spacing="1.2">${escapeText(phase.header)}</text>
 <text x="72" y="${SYSTEM_VALUE_BASELINE}" fill="${valueColor}" font-size="${valueSize}" font-weight="700" style="font-variant-numeric:tabular-nums" font-feature-settings="'tnum'">${escapeText(value)}</text>
 <text x="72" y="${SYSTEM_FOOTER_BASELINE - 6}" fill="#9AA0A8" font-size="${fitFontSize(phase.footer.length, 14, 11)}" font-weight="600">${escapeText(phase.footer)}</text>
-</g>
-</svg>`;
-
-	return `data:image/svg+xml;charset=utf8,${encodeURIComponent(svg)}`;
+</g>`);
 }
 
 /** Formats a remaining duration as `m:ss`, rounding up so a fresh cycle reads as the full interval. */
