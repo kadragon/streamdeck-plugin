@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 
-import type { DidReceiveSettingsEvent, KeyDownEvent, WillAppearEvent, WillDisappearEvent } from "@elgato/streamdeck";
+import { streamDeck, type DidReceiveSettingsEvent, type KeyDownEvent, type WillAppearEvent, type WillDisappearEvent } from "@elgato/streamdeck";
 
 import { BreakTimer } from "../src/actions/break-timer";
 import { DEFAULT_INTERVAL_MINUTES, IDLE, normalizeIntervalMinutes, pressBreakTimer, resolveBreakTimer } from "../src/break-timer/state";
@@ -72,17 +72,25 @@ function breakTimerKey(t: TestContext) {
 	t.mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"], now: 0 });
 	const timer = new BreakTimer();
 	const faces: string[] = [];
+	let failures = 0;
 	const key = {
 		id: "break",
 		isKey: () => true,
 		setTitle: async () => {},
-		setImage: async (image: string) => { faces.push(decodeURIComponent(image)); }
+		setImage: async (image: string) => {
+			if (failures > 0) {
+				failures -= 1;
+				throw new Error("draw failed");
+			}
+			faces.push(decodeURIComponent(image));
+		}
 	};
 	const visible: unknown[] = [];
 	Object.defineProperty(timer, "actions", { get: () => visible });
 	const event = (intervalMinutes?: number | string) => ({ action: key, payload: { settings: { intervalMinutes } } });
 	return {
 		faces,
+		failDraws: (count: number) => { failures = count; },
 		show: async (minutes?: number | string) => {
 			visible.push(key);
 			await timer.onWillAppear(event(minutes) as unknown as WillAppearEvent<object>);
@@ -127,6 +135,35 @@ test("an expired key draws its break face once and waits for a press", async (t)
 
 	await key.press();
 	assert.match(key.faces.at(-1)!, />FOCUS<[\s\S]*>1:00</);
+});
+
+test("a break face that fails to draw is retried until it shows, then left alone", async (t) => {
+	const log = t.mock.method(streamDeck.logger, "error", () => {});
+	const settle = () => new Promise((resolve) => setImmediate(resolve));
+	const key = breakTimerKey(t);
+	await key.show(1);
+	await key.press();
+	t.mock.timers.tick(MINUTE - 1_000);
+	assert.match(key.faces.at(-1)!, />FOCUS<[\s\S]*>0:01</);
+
+	key.failDraws(2);
+	for (let tick = 0; tick < 2; tick += 1) {
+		t.mock.timers.tick(1_000);
+		await settle();
+		assert.match(key.faces.at(-1)!, />FOCUS</);
+	}
+	assert.equal(log.mock.callCount(), 2);
+
+	t.mock.timers.tick(1_000);
+	await settle();
+	assert.match(key.faces.at(-1)!, />BREAK</);
+
+	const drawn = key.faces.length;
+	for (let tick = 0; tick < 5; tick += 1) {
+		t.mock.timers.tick(1_000);
+		await settle();
+	}
+	assert.equal(key.faces.length, drawn);
 });
 
 test("a countdown survives a page switch unless the interval changed meanwhile", async (t) => {

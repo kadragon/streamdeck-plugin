@@ -42,7 +42,10 @@ export class BreakTimer extends SingletonAction<BreakTimerSettings> {
 	/** Pending interval changes, applied once the inspector stops saving new values. */
 	readonly #pendingIntervals = new Map<string, NodeJS.Timeout>();
 
-	/** Redraws running countdowns once a second; it exists only while at least one key is visible. */
+	/** Keys whose last draw failed, so the ticker retries a face that no longer changes with the clock. */
+	readonly #failedDraws = new Set<string>();
+
+	/** Redraws running countdowns and failed faces once a second; it exists only while at least one key is visible. */
 	#ticker?: NodeJS.Timeout;
 
 	override async onWillAppear(ev: WillAppearEvent<BreakTimerSettings>): Promise<void> {
@@ -98,7 +101,7 @@ export class BreakTimer extends SingletonAction<BreakTimerSettings> {
 		// A rejection escaping the callback would be an unhandled rejection, which Node terminates the
 		// plugin process over; the ticker has to swallow and log instead.
 		this.#ticker ??= setInterval(() => {
-			this.#renderEach((id) => this.#cycle(id).running).catch((err) => streamDeck.logger.error("break timer tick failed", err));
+			this.#renderEach((id) => this.#cycle(id).running || this.#failedDraws.has(id)).catch((err) => streamDeck.logger.error("break timer tick failed", err));
 		}, 1000);
 	}
 
@@ -128,7 +131,15 @@ export class BreakTimer extends SingletonAction<BreakTimerSettings> {
 	 */
 	async #render(target: KeyAction<BreakTimerSettings>): Promise<void> {
 		const cycle = this.#cycle(target.id);
-		await target.setImage(renderBreakTimerKey(cycle.view(Date.now()), cycle.intervalMs));
+		// Cleared before the draw rather than after it, so a slow draw is neither repeated while it is
+		// pending nor able to clear the failure of a newer one.
+		this.#failedDraws.delete(target.id);
+		try {
+			await target.setImage(renderBreakTimerKey(cycle.view(Date.now()), cycle.intervalMs));
+		} catch (err) {
+			this.#failedDraws.add(target.id);
+			throw err;
+		}
 	}
 
 	#cancelPendingInterval(actionId: string): void {
