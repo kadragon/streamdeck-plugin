@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { EnvHttpProxyAgent, fetch as undiciFetch } from "undici";
 
+import { pickWeeklyWindow } from "./codex-window";
 import { isUsagePercent, parseResetTimestamp } from "./types";
 
 /** Usage-only endpoint the Codex CLI itself polls; it reports quota without consuming a model turn. */
@@ -12,12 +13,6 @@ const USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 /** Codex CLI identifies itself with these; the endpoint is only served to its own client. */
 const ORIGINATOR = "codex_cli_rs";
 const USER_AGENT = "codex_cli_rs/0.147.0";
-
-/** Seconds in the weekly rate-limit window the endpoint reports. */
-const WEEKLY_WINDOW_SECONDS = 604800;
-
-/** Shortest window that can plausibly be the weekly one; anything below is a burst limit. */
-const MIN_WINDOW_SECONDS = 86400;
 
 /** A refresh must never outlive its own tick, so the request is abandoned after this long. */
 const DEFAULT_TIMEOUT_MS = 5000;
@@ -282,7 +277,10 @@ async function requestCodexUsage(options: CodexApiOptions): Promise<{ value?: Co
 		return { failure: { kind: "unreadable-body", message: describeError(err) } };
 	}
 
-	const weekly = pickWeeklyWindow(body?.rate_limit);
+	const weekly = pickWeeklyWindow<ApiRateLimitWindow>(
+		[body?.rate_limit?.primary_window, body?.rate_limit?.secondary_window],
+		(window) => window.limit_window_seconds ?? 0
+	);
 	// A `null` percentage would otherwise pass an `=== undefined` guard and render as 0% — the one
 	// misreport a quota gauge must never make.
 	if (!isUsagePercent(weekly?.used_percent)) {
@@ -318,31 +316,4 @@ function isExpired(accessToken: string, now: Date): boolean {
 
 	const exp = payload?.exp;
 	return typeof exp === "number" && Number.isFinite(exp) && exp * 1000 <= now.getTime();
-}
-
-/**
- * Picks the window that best matches the weekly allowance.
- *
- * The endpoint names its windows `primary` and `secondary` without saying which allowance each covers,
- * so the one whose `limit_window_seconds` is closest to a week wins; sub-day windows are burst limits
- * and are ignored outright.
- */
-function pickWeeklyWindow(rateLimit: unknown): ApiRateLimitWindow | undefined {
-	if (rateLimit === null || typeof rateLimit !== "object") {
-		return undefined;
-	}
-
-	const candidates = [(rateLimit as any).primary_window, (rateLimit as any).secondary_window].filter(
-		(window): window is ApiRateLimitWindow => window !== null && typeof window === "object"
-	);
-
-	const weekly = candidates
-		.filter((window) => (window.limit_window_seconds ?? 0) >= MIN_WINDOW_SECONDS)
-		.sort(
-			(a, b) =>
-				Math.abs((a.limit_window_seconds ?? 0) - WEEKLY_WINDOW_SECONDS) -
-				Math.abs((b.limit_window_seconds ?? 0) - WEEKLY_WINDOW_SECONDS)
-		);
-
-	return weekly[0];
 }

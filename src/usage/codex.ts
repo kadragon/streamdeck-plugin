@@ -5,10 +5,8 @@ import path from "node:path";
 
 import { currentWindowSamples } from "./burn-rate";
 import { fetchCodexUsage, type CodexApiFailure } from "./codex-api";
+import { pickWeeklyWindow } from "./codex-window";
 import { NoUsageDataError, isUsagePercent, parseResetTimestamp, parseUsageTimestamp, type UsageReading, type UsageSample } from "./types";
-
-/** Number of minutes in the weekly rate-limit window Codex reports. */
-const WEEKLY_WINDOW_MINUTES = 10080;
 
 /** How many of the most recent rollout files to inspect before giving up. */
 const MAX_FILES_SCANNED = 12;
@@ -278,7 +276,10 @@ function toObservation(line: string): Observation | undefined {
 	}
 
 	const limits = record?.payload?.rate_limits ?? record?.rate_limits ?? record?.payload?.info?.rate_limits;
-	const weekly = pickWeeklyWindow(limits);
+	const weekly = pickWeeklyWindow<CodexRateLimitWindow>(
+		[limits?.primary, limits?.secondary],
+		(window) => (window.window_minutes ?? 0) * 60
+	);
 	// A `null` percentage would otherwise pass an `=== undefined` guard and render as 0% — the one
 	// misreport a quota gauge must never make.
 	if (!isUsagePercent(weekly?.used_percent)) {
@@ -297,26 +298,4 @@ function toObservation(line: string): Observation | undefined {
 		resetsAt: parseResetTimestamp(weekly.resets_at),
 		at
 	};
-}
-
-/**
- * Picks the window that best matches the weekly allowance.
- *
- * Codex reports `primary` and `secondary` windows without naming which is which, so the one whose
- * `window_minutes` is closest to a week is used; windows shorter than a day are ignored outright.
- */
-function pickWeeklyWindow(limits: unknown): CodexRateLimitWindow | undefined {
-	if (limits === null || typeof limits !== "object") {
-		return undefined;
-	}
-
-	const candidates = [(limits as any).primary, (limits as any).secondary].filter(
-		(window): window is CodexRateLimitWindow => window !== null && typeof window === "object"
-	);
-
-	const weekly = candidates
-		.filter((window) => (window.window_minutes ?? 0) >= 1440)
-		.sort((a, b) => Math.abs((a.window_minutes ?? 0) - WEEKLY_WINDOW_MINUTES) - Math.abs((b.window_minutes ?? 0) - WEEKLY_WINDOW_MINUTES));
-
-	return weekly[0];
 }

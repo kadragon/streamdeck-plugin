@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
-import { normalizeDiskDrive, type SystemMetricKind } from "./types";
+import { isPlausibleReading, normalizeDiskDrive, type ReadingUnit, type SystemMetricKind } from "./types";
 
 const execFileAsync = promisify(execFile);
 
@@ -207,7 +207,7 @@ export function parseNvidiaMetrics(stdout: string): NvidiaGpuMetrics[] {
 				memoryUsedMiB: used,
 				memoryTotalMiB: total,
 				memoryUsagePercent,
-				powerW: asRange(power, 0, 2_000)
+				powerW: asReading("watts", power)
 			}];
 		});
 }
@@ -302,21 +302,21 @@ function asNonNegativeNumber(value: unknown): number | undefined {
 }
 
 function asPercent(value: unknown): number | undefined {
-	return asRange(value, 0, 100);
+	return asReading("percent", value);
 }
 
 function asTemperature(value: unknown): number | undefined {
-	return asRange(value, -50, 150);
+	return asReading("celsius", value);
 }
 
 function asRate(value: unknown): number | undefined {
 	const parsed = asNonNegativeNumber(value);
-	return parsed === undefined ? undefined : asRange((parsed * 8) / 1_000_000, 0, 100_000);
+	return parsed === undefined ? undefined : asReading("mbps", (parsed * 8) / 1_000_000);
 }
 
-function asRange(value: unknown, minimum: number, maximum: number): number | undefined {
+function asReading(unit: ReadingUnit, value: unknown): number | undefined {
 	const parsed = asFiniteNumber(value);
-	return parsed !== undefined && parsed >= minimum && parsed <= maximum ? parsed : undefined;
+	return isPlausibleReading(unit, parsed) ? parsed : undefined;
 }
 
 function asGpuIndex(value: unknown): number | undefined {
