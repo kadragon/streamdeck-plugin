@@ -96,6 +96,6 @@ if [[ -f tasks.md ]]; then
   } >> tasks.md
   echo "Findings appended to tasks.md."
 else
-  echo "No active tasks.md; review findings and add backlog items as needed."
+  echo "No active tasks.md; review findings and file GitHub issues labeled task-queue as needed."
 fi
 exit 1

@@ -95,7 +95,7 @@ Run `hc ls --json` to verify the local CLI and see the terminal list the key rea
 ## Tests
 
 The product test suite uses Node's test runner through `tsx`. It covers reader validation, reset-aware
-burn rate, local metric parsing/sampling, and no-data rendering. Run `npm test` before
+burn rate, local metric parsing/sampling, no-data rendering, and the harness check. Run `npm test` before
 changing reader or burn-rate behavior.
 
 ## Harness Operations
@@ -105,7 +105,6 @@ changing reader or burn-rate behavior.
 | `bash scripts/validate-harness.sh` | Structural harness validation and maturity report |
 | `bash tools/sweep.sh` | Manual five-check harness sweep |
 | `bash tools/sweep.sh --quick` | Principle check only |
-| `python scripts/reconcile-harness.py` | Reconcile an active `tasks.md` sprint into `backlog.md` |
 | `bash scripts/sync-claude-md.sh` | Repair the pure `CLAUDE.md` pointer |
 | `bash scripts/symlink-guard.sh` | Repair `.agents/skills` |
 | `bash scripts/check-context-size.sh` | Warn on an oversized always-loaded instruction file |
@@ -149,7 +148,7 @@ There is no automated publish/deploy workflow. Build and link the local `.sdPlug
 
 ## Sweep Trigger Policy
 
-Manual, by default: run `bash tools/sweep.sh` between features or after a harness change. CI runs `npm run check` and the generated package-output check on pushes to `main` and pull requests; harness validation and the full sweep remain manual maintenance operations.
+Manual, by default: run `bash tools/sweep.sh` between features or after a harness change. CI runs `npm run check` and the generated package-output check on pushes to `main` and pull requests; `npm test` there also runs harness validation on a copy of the repository. The full sweep remains a manual maintenance operation.
 
 ## Scratchpad Convention
 

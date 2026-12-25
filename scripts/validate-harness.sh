@@ -22,7 +22,7 @@ echo "  Project: $(pwd)"
 echo
 
 echo "--- Required Files ---"
-for file in AGENTS.md CLAUDE.md backlog.md \
+for file in AGENTS.md CLAUDE.md \
   docs/architecture.md docs/conventions.md docs/workflows.md \
   docs/delegation.md docs/eval-criteria.md docs/runbook.md docs/harness-log.md \
   scripts/check-principles.mjs tools/sweep.sh .github/workflows/quality.yml; do
@@ -95,7 +95,7 @@ else
 fi
 
 echo
-echo "--- Pointer and State Invariants ---"
+echo "--- Pointer Invariants ---"
 if [[ -f CLAUDE.md ]] && [[ "$(tr -d '[:space:]' < CLAUDE.md)" == "@AGENTS.md" ]]; then
   pass "CLAUDE.md is exactly @AGENTS.md"
 else
@@ -112,17 +112,6 @@ elif [[ -f .agents/skills ]]; then
     || fail ".agents/skills has the wrong text-pointer content"
 else
   fail ".agents/skills is missing"
-fi
-
-backlog_heading=false
-backlog_item=false
-if [[ -f backlog.md ]]; then
-  grep -q '^## ' backlog.md && backlog_heading=true
-  grep -Eq '^[[:space:]]*-[[:space:]]+\[[ x>]\]' backlog.md && backlog_item=true
-  $backlog_heading && pass "backlog.md has a ## heading" || fail "backlog.md has no ## heading"
-  $backlog_item && pass "backlog.md has standard checkbox items" || warn "backlog.md is empty (allowed at init)"
-else
-  fail "backlog.md is missing"
 fi
 
 echo
@@ -151,7 +140,7 @@ done
 echo
 echo "--- Maturity ---"
 level1=true
-for file in AGENTS.md CLAUDE.md backlog.md docs/architecture.md docs/runbook.md; do
+for file in AGENTS.md CLAUDE.md docs/architecture.md docs/runbook.md; do
   [[ -f "$file" ]] || level1=false
 done
 [[ "$(tr -d '[:space:]' < CLAUDE.md 2>/dev/null || true)" == "@AGENTS.md" ]] || level1=false

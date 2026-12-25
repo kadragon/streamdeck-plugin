@@ -9,7 +9,7 @@ import test from "node:test";
 import { currentWindowSamples, projectExhaustion } from "../src/usage/burn-rate";
 import { herdrSnapshotPath, readClaudeUsage } from "../src/usage/claude";
 import { readCodexUsage } from "../src/usage/codex";
-import { defaultFetch, resetCodexUsageCache, type CodexApiFailure } from "../src/usage/codex-api";
+import { defaultFetch, fetchCodexUsage, resetCodexUsageCache, type CodexApiFailure } from "../src/usage/codex-api";
 import { NoUsageDataError, type UsageReading } from "../src/usage/types";
 
 test("Claude reader rejects invalid percentage, timestamp, and reset values", async () => {
@@ -285,6 +285,61 @@ test("Codex API backs off after a failure and cancels the unread body", async ()
 		const reading = await readCodexUsage(directory, { now: later(NOW, 121), authPath, fetchImpl });
 		assert.equal(fetchImpl.calls, 2);
 		assert.equal(reading.usedPercent, 20);
+	});
+});
+
+/** A `fetch` stand-in whose answer the test releases by hand, so reads can be made to overlap. */
+function heldFetch(): { fetchImpl: typeof fetch; answer: (response: Response) => void; started: Promise<void> } {
+	const started = Promise.withResolvers<void>();
+	const answer = Promise.withResolvers<Response>();
+	const fetchImpl = (() => {
+		started.resolve();
+		return answer.promise;
+	}) as typeof fetch;
+	return { fetchImpl, answer: answer.resolve, started: started.promise };
+}
+
+test("overlapping Codex API reads share one request and its answer", async () => {
+	await withCodexDirectory(async (directory) => {
+		const authPath = await writeAuth(directory, new Date("2026-08-20T00:00:00.000Z"));
+		const held = heldFetch();
+		const other = stubFetch(200, usageBody({ primary: { used_percent: 7, limit_window_seconds: 604800 } }));
+
+		const first = fetchCodexUsage({ now: NOW, authPath, fetchImpl: held.fetchImpl });
+		await held.started;
+		const second = fetchCodexUsage({ now: later(NOW, 1), authPath, fetchImpl: other });
+		held.answer(Response.json(usageBody({ primary: { used_percent: 42, limit_window_seconds: 604800 } })));
+
+		assert.deepEqual((await Promise.all([first, second])).map((usage) => usage?.usedPercent), [42, 42]);
+		assert.equal(other.calls, 0);
+
+		// The shared request is over, so the next minute asks again instead of replaying it.
+		const next = await fetchCodexUsage({ now: later(NOW, 61), authPath, fetchImpl: other });
+		assert.equal(next?.usedPercent, 7);
+		assert.equal(other.calls, 1);
+	});
+});
+
+test("overlapping Codex API reads report a shared failure once and back off once", async () => {
+	await withCodexDirectory(async (directory) => {
+		const authPath = await writeAuth(directory, new Date("2026-08-20T00:00:00.000Z"));
+		const held = heldFetch();
+		const other = stubFetch(200, usageBody({ primary: { used_percent: 7, limit_window_seconds: 604800 } }));
+		const failures: CodexApiFailure[] = [];
+		const onFailure = (failure: CodexApiFailure): void => void failures.push(failure);
+
+		const first = fetchCodexUsage({ now: NOW, authPath, fetchImpl: held.fetchImpl, onFailure });
+		await held.started;
+		const second = fetchCodexUsage({ now: NOW, authPath, fetchImpl: other, onFailure });
+		held.answer(new Response(null, { status: 503 }));
+
+		assert.deepEqual(await Promise.all([first, second]), [undefined, undefined]);
+		assert.deepEqual(failures, [{ kind: "http-error", status: 503 }]);
+
+		// One failed request, so one step of backoff: held back at 119 s, asked again at 121 s.
+		assert.equal(await fetchCodexUsage({ now: later(NOW, 119), authPath, fetchImpl: other }), undefined);
+		assert.equal(other.calls, 0);
+		assert.equal((await fetchCodexUsage({ now: later(NOW, 121), authPath, fetchImpl: other }))?.usedPercent, 7);
 	});
 });
 

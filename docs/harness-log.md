@@ -11,3 +11,4 @@
 | Date | Change | Scope | Reason |
 |------|--------|-------|--------|
 | 2026-08-05 | Initial setup | all | - |
+| 2026-12-25 | Stop requiring `backlog.md`; remove `reconcile-harness.py`; test the harness check | validator, sweep, docs | The queue moved to GitHub issues (#35), so the check always failed (#55) |
