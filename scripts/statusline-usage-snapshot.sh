@@ -25,12 +25,13 @@ HISTORY_TRIM_TO=300
 
 input=$(cat)
 
-# Write the snapshot only when a percentage is actually present; Claude Code leaves rate_limits empty
-# before the first model response of a session, and an empty write would erase a good reading.
+# Write the snapshot only when the weekly percentage, the one the plugin shows, is actually present.
+# Claude Code leaves rate_limits empty before the first model response of a session and may omit either
+# window on its own, and a write without the weekly window would erase a good reading.
 if command -v jq >/dev/null 2>&1; then
   mkdir -p "$SNAPSHOT_DIR"
   observation=$(printf '%s' "$input" | jq -c '
-    select(.rate_limits.seven_day.used_percentage != null or .rate_limits.five_hour.used_percentage != null)
+    select(.rate_limits.seven_day.used_percentage != null)
     | { updated_at: (now | todateiso8601), five_hour: .rate_limits.five_hour, seven_day: .rate_limits.seven_day }
   ' 2>/dev/null)
 

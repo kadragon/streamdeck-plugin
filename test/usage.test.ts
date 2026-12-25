@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -81,6 +82,36 @@ test("Claude reader uses the newest valid weekly snapshot from Herdr or the wrap
 		assert.equal((await read()).usedPercent, 29);
 	} finally {
 		await fs.rm(directory, { recursive: true, force: true });
+	}
+});
+
+test("Claude wrapper keeps the last weekly observation when a payload omits the weekly window", async () => {
+	const home = await fs.mkdtemp(path.join(os.tmpdir(), "streamdeck-claude-wrapper-"));
+	try {
+		// A stand-in for claude-hud that records the stdin the wrapper forwards.
+		const hud = path.join(home, ".claude", "plugins", "cache", "test", "claude-hud", "1.0.0", "dist");
+		const forwarded = path.join(home, "forwarded.json");
+		await fs.mkdir(hud, { recursive: true });
+		await fs.writeFile(path.join(hud, "index.js"),
+			`require("node:fs").writeFileSync(${JSON.stringify(forwarded)}, require("node:fs").readFileSync(0));`);
+
+		const env: NodeJS.ProcessEnv = { ...process.env, HOME: home };
+		delete env.CLAUDE_CONFIG_DIR;
+		const render = async (rateLimits: unknown) => {
+			const input = JSON.stringify({ model: { display_name: "Claude" }, rate_limits: rateLimits }, null, 2);
+			const result = spawnSync("bash", ["scripts/statusline-usage-snapshot.sh"], { env, input, encoding: "utf8" });
+			assert.equal(result.status, 0, result.stderr);
+			assert.equal(await fs.readFile(forwarded, "utf8"), input);
+			return readClaudeUsage(path.join(home, ".claude", "ai-usage"));
+		};
+
+		const nowSeconds = Math.floor(Date.now() / 1000);
+		const fiveHour = { used_percentage: 12, resets_at: nowSeconds + 3600 };
+		const both = await render({ five_hour: fiveHour, seven_day: { used_percentage: 40, resets_at: nowSeconds + 86400 } });
+		assert.equal(both.usedPercent, 40);
+		assert.deepEqual(await render({ five_hour: fiveHour }), both);
+	} finally {
+		await fs.rm(home, { recursive: true, force: true });
 	}
 });
 
