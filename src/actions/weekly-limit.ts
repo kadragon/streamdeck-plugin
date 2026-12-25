@@ -85,8 +85,8 @@ function usageEndpointMessage(failure: CodexApiFailure): string {
  */
 @action({ UUID: "com.kadragon.aiusage.limit" })
 export class WeeklyLimit extends SingletonAction<WeeklyLimitSettings> {
-	/** Wall-clock of the last refresh per action, so each key honours its own refresh interval. */
-	readonly #lastRefresh = new Map<string, number>();
+	/** Object identity distinguishes even refreshes started in the same millisecond. */
+	readonly #lastRefresh = new Map<string, { startedAt: number }>();
 
 	/**
 	 * Latest settings per action.
@@ -180,7 +180,7 @@ export class WeeklyLimit extends SingletonAction<WeeklyLimitSettings> {
 
 			const settings = this.#settings.get(visible.id) ?? {};
 			const intervalMs = Math.max(5, settings.refreshSeconds ?? DEFAULT_REFRESH_SECONDS) * 1000;
-			if (now - (this.#lastRefresh.get(visible.id) ?? 0) < intervalMs) {
+			if (now - (this.#lastRefresh.get(visible.id)?.startedAt ?? 0) < intervalMs) {
 				continue;
 			}
 
@@ -188,46 +188,51 @@ export class WeeklyLimit extends SingletonAction<WeeklyLimitSettings> {
 		}
 	}
 
-	/**
-	 * Reads the configured source and redraws a single key.
-	 *
-	 * @returns `true` when a reading was obtained.
-	 */
-	async #refresh(target: KeyAction<WeeklyLimitSettings>, settings: WeeklyLimitSettings): Promise<boolean> {
+	async #refresh(target: KeyAction<WeeklyLimitSettings>, settings: WeeklyLimitSettings): Promise<void> {
 		const source = settings.source ?? "claude";
-		this.#lastRefresh.set(target.id, Date.now());
+		const refresh = { startedAt: Date.now() };
+		this.#lastRefresh.set(target.id, refresh);
 
-		// The title would overlap the rendered face, so the face carries all the text.
-		await target.setTitle("");
+		try {
+			// The title would overlap the rendered face, so the face carries all the text.
+			await target.setTitle("");
+			if (this.#lastRefresh.get(target.id) !== refresh) {
+				return;
+			}
 
-		const now = new Date();
+			const image = await this.#readImage(source, settings);
+			if (this.#lastRefresh.get(target.id) === refresh) {
+				await target.setImage(image);
+			}
+		} catch (err) {
+			streamDeck.logger.error(`failed to refresh weekly key ${target.id}`, err);
+		}
+	}
 
+	async #readImage(source: UsageSource, settings: WeeklyLimitSettings): Promise<string> {
 		let reading: UsageReading;
 		try {
-			reading = await READERS[source](now);
+			reading = await READERS[source](new Date());
 		} catch (err) {
 			if (!(err instanceof NoUsageDataError)) {
 				streamDeck.logger.error(`failed to read ${source} usage`, err);
 			}
-
-			await target.setImage(renderKey({ source, caption: "no data" }));
-			return false;
+			return renderKey({ source, caption: "no data" });
 		}
 
-		const stale = now.getTime() - reading.observedAt.getTime() > STALE_AFTER_MS;
+		const now = new Date();
+		const stale = now.getTime() - reading.observedAt.getTime() > STALE_AFTER_MS
+			|| (reading.resetsAt !== undefined && reading.resetsAt <= now);
 		const { caption, warn } = this.#caption(reading, now, stale);
 
-		await target.setImage(
-			renderKey({
-				source,
-				usedPercent: reading.usedPercent,
-				caption,
-				stale,
-				warn,
-				danger: reading.usedPercent >= (settings.alertPercent ?? DEFAULT_ALERT_PERCENT)
-			})
-		);
-		return true;
+		return renderKey({
+			source,
+			usedPercent: reading.usedPercent,
+			caption,
+			stale,
+			warn,
+			danger: reading.usedPercent >= (settings.alertPercent ?? DEFAULT_ALERT_PERCENT)
+		});
 	}
 
 	/**

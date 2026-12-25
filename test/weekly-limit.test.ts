@@ -1,0 +1,78 @@
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import { test, type TestContext } from "node:test";
+
+import { streamDeck, type WillDisappearEvent } from "@elgato/streamdeck";
+
+import { WeeklyLimit } from "../src/actions/weekly-limit";
+import { renderKey } from "../src/render";
+
+function makeKey(id: string) {
+	const images: string[] = [];
+	return {
+		id, images,
+		isKey: () => true,
+		setTitle: async () => {},
+		setImage: async (image: string) => { images.push(image); }
+	};
+}
+
+function weekly(context: TestContext, keys: ReturnType<typeof makeKey>[], snapshot: () => Promise<string>) {
+	const action = new WeeklyLimit();
+	Object.defineProperty(action, "actions", { value: keys });
+	context.mock.method(fs, "readFile", async (file: string) =>
+		file.endsWith("account-usage-claude.json") ? snapshot() : "");
+	return action;
+}
+
+for (const method of ["setTitle", "setImage"] as const) {
+	test(`logs a failed ${method} and refreshes the next weekly key`, async (context) => {
+		const log = context.mock.method(streamDeck.logger, "error", () => {});
+		const first = makeKey("first");
+		const second = makeKey("second");
+		const failure = new Error("write failed");
+		first[method] = async () => { throw failure; };
+		const action = weekly(context, [first, second], async () => "");
+		await action.refreshAll();
+		assert.equal(log.mock.calls[0].arguments[1], failure);
+		assert.equal(second.images.length, 1);
+	});
+}
+
+for (const result of ["reading", "no data", "disappeared"]) {
+	test(`drops a superseded weekly refresh (${result})`, async (context) => {
+		const key = makeKey("weekly");
+		const keys = [key];
+		const started = Promise.withResolvers<void>();
+		const delayed = Promise.withResolvers<string>();
+		let first = true;
+		const action = weekly(context, keys, async () => {
+			if (!first) return "";
+			first = false;
+			started.resolve();
+			return delayed.promise;
+		});
+		const pending = action.refreshAll();
+		await started.promise;
+		if (result === "disappeared") {
+			keys.pop();
+			action.onWillDisappear({ action: key } as unknown as WillDisappearEvent);
+		} else {
+			await action.refreshAll();
+			assert.deepEqual(key.images, [renderKey({ source: "claude", caption: "no data" })]);
+		}
+		const now = Date.now() / 1000;
+		delayed.resolve(result === "no data" ? "" : JSON.stringify({ used: 25, observed: now, reset: now + 3600 }));
+		await pending;
+		assert.equal(key.images.length, keys.length);
+	});
+}
+
+test("dims a recent weekly reading after reset and shows its age", async (context) => {
+	const key = makeKey("weekly");
+	const now = Math.floor(Date.now() / 1000);
+	const action = weekly(context, [key], async () =>
+		JSON.stringify({ used: 42, observed: now - 600, reset: now - 60 }));
+	await action.refreshAll();
+	assert.deepEqual(key.images, [renderKey({ source: "claude", usedPercent: 42, caption: "10m ago", stale: true })]);
+});
