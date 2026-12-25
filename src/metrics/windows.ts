@@ -91,7 +91,7 @@ const POWERSHELL_SCRIPT = [
 ].join("; ");
 
 /** Reads the local Windows sources used by System Monitor. */
-export async function readWindowsMetrics(): Promise<SystemMetrics> {
+async function readWindowsMetrics(): Promise<SystemMetrics> {
 	if (process.platform !== "win32") {
 		throw new UnsupportedSystemMetricsError();
 	}
@@ -108,12 +108,19 @@ export function createWindowsMetricsSampler(
 	return new WindowsMetricsSampler(reader, intervalMs);
 }
 
-export class WindowsMetricsSampler {
-	#sample?: { startedAt: number; settled: boolean; promise: Promise<SystemMetrics> };
+/** One read of the local sources; until it settles, every caller shares it whatever its age. */
+type CachedSample = {
+	readonly startedAt: number;
+	settled: boolean;
+	readonly promise: Promise<SystemMetrics>;
+};
+
+class WindowsMetricsSampler {
+	#sample?: CachedSample;
 	readonly #reader: () => Promise<SystemMetrics>;
 	readonly #intervalMs: number;
 
-	constructor(reader: () => Promise<SystemMetrics>, intervalMs = DEFAULT_SAMPLE_INTERVAL_MS) {
+	constructor(reader: () => Promise<SystemMetrics>, intervalMs: number) {
 		this.#reader = reader;
 		this.#intervalMs = intervalMs;
 	}
@@ -131,14 +138,13 @@ export class WindowsMetricsSampler {
 			return current.promise;
 		}
 
-		const sample: { startedAt: number; settled: boolean; promise: Promise<SystemMetrics> } = {
+		const sample: CachedSample = {
 			startedAt: now,
 			settled: false,
-			promise: Promise.resolve({ gpus: [], disks: [] })
+			promise: this.#reader().finally(() => {
+				sample.settled = true;
+			})
 		};
-		sample.promise = this.#reader().finally(() => {
-			sample.settled = true;
-		});
 		this.#sample = sample;
 		return sample.promise;
 	}
