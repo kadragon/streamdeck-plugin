@@ -8,7 +8,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { currentWindowSamples, projectExhaustion } from "../src/usage/burn-rate";
-import { herdrSnapshotPath, readClaudeUsage } from "../src/usage/claude";
+import { claudeSnapshotDir, herdrSnapshotPath, readClaudeUsage } from "../src/usage/claude";
 import { readCodexUsage } from "../src/usage/codex";
 import { defaultFetch, fetchCodexUsage, resetCodexUsageCache, type CodexApiFailure } from "../src/usage/codex-api";
 import { NoUsageDataError, type UsageReading } from "../src/usage/types";
@@ -113,6 +113,31 @@ test("Claude wrapper keeps the last weekly observation when a payload omits the 
 	} finally {
 		await fs.rm(home, { recursive: true, force: true });
 	}
+});
+
+test("Claude reader finds what the wrapper writes under the same CLAUDE_CONFIG_DIR", async () => {
+	const configDir = await fs.mkdtemp(path.join(os.tmpdir(), "streamdeck-claude-config-"));
+	try {
+		const input = JSON.stringify({ rate_limits: { seven_day: { used_percentage: 37, resets_at: Math.floor(Date.now() / 1000) + 86400 } } });
+		const env = { ...process.env, CLAUDE_CONFIG_DIR: configDir };
+		const result = spawnSync("bash", ["scripts/statusline-usage-snapshot.sh"], { env, input, encoding: "utf8" });
+		assert.equal(result.status, 0, result.stderr);
+
+		const reading = await readClaudeUsage(claudeSnapshotDir(configDir));
+		assert.equal(reading.usedPercent, 37);
+		assert.deepEqual(reading.history, [{ at: reading.observedAt, usedPercent: 37 }]);
+	} finally {
+		await fs.rm(configDir, { recursive: true, force: true });
+	}
+});
+
+test("Claude directory setting expands the home shorthand and treats blank as unset", () => {
+	const expected = path.join(os.homedir(), ".claude-work", "ai-usage");
+	assert.equal(claudeSnapshotDir(" ~/.claude-work "), expected);
+	assert.equal(claudeSnapshotDir(path.join(os.homedir(), ".claude-work")), expected);
+	assert.equal(claudeSnapshotDir("~"), path.join(os.homedir(), "ai-usage"));
+	assert.equal(claudeSnapshotDir("  "), undefined);
+	assert.equal(claudeSnapshotDir(undefined), undefined);
 });
 
 test("Herdr snapshot path honours HERDR_APP_HOME before the default app home", () => {

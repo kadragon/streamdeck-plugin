@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { test, type TestContext } from "node:test";
 
-import { streamDeck, type WillDisappearEvent } from "@elgato/streamdeck";
+import { streamDeck, type DidReceiveSettingsEvent, type WillDisappearEvent } from "@elgato/streamdeck";
 
 import { WeeklyLimit } from "../src/actions/weekly-limit";
 import { renderKey } from "../src/render";
@@ -75,4 +77,41 @@ test("dims a recent weekly reading after reset and shows its age", async (contex
 		JSON.stringify({ used: 42, observed: now - 600, reset: now - 60 }));
 	await action.refreshAll();
 	assert.deepEqual(key.images, [renderKey({ source: "claude", usedPercent: 42, caption: "10m ago", stale: true })]);
+});
+
+test("reads each weekly Claude key from its own directory and keeps Herdr to keys without one", async (context) => {
+	const now = Math.floor(Date.now() / 1000);
+	const home = path.join(os.homedir(), ".claude");
+	const wrapper = (used: number) => JSON.stringify({
+		updated_at: new Date((now - 600) * 1000).toISOString(), seven_day: { used_percentage: used }
+	});
+	const files = new Map([
+		[path.join(home, "ai-usage", "claude.json"), wrapper(11)],
+		[path.join(path.resolve("/accounts/second"), "ai-usage", "claude.json"), wrapper(22)]
+	]);
+	context.mock.method(fs, "readFile", async (file: string) => {
+		// Newer than every wrapper snapshot, so any key that considers Herdr shows its value.
+		if (file.endsWith("account-usage-claude.json")) {
+			return JSON.stringify({ used: 33, observed: now, reset: now - 1 });
+		}
+		const content = files.get(file);
+		if (content === undefined) throw new Error("ENOENT");
+		return content;
+	});
+
+	const show = async (claudeConfigDir?: string) => {
+		const key = makeKey("weekly");
+		await new WeeklyLimit().onDidReceiveSettings({
+			action: key, payload: { settings: { claudeConfigDir } }
+		} as unknown as DidReceiveSettingsEvent<{ claudeConfigDir?: string }>);
+		return key.images;
+	};
+	const face = (usedPercent: number) => [renderKey({ source: "claude", usedPercent, caption: "" })];
+	const herdr = [renderKey({ source: "claude", usedPercent: 33, caption: "0m ago", stale: true })];
+
+	assert.deepEqual(await show(path.resolve("/accounts/second")), face(22));
+	assert.deepEqual(await show(home), face(11));
+	assert.deepEqual(await show(path.resolve("/accounts/missing")), [renderKey({ source: "claude", caption: "no data" })]);
+	assert.deepEqual(await show(), herdr);
+	assert.deepEqual(await show(" "), herdr);
 });

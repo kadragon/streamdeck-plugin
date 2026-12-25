@@ -26,7 +26,7 @@ Configure Claude Code's status line to call:
 bash /c/dev/stream-deck-plugin/scripts/statusline-usage-snapshot.sh
 ```
 
-The wrapper writes `~/.claude/ai-usage/claude.json` and `claude-history.jsonl`, then forwards stdin to the latest `claude-hud` plugin when available.
+The wrapper writes `claude.json` and `claude-history.jsonl` to `~/.claude/ai-usage`, or to `$CLAUDE_CONFIG_DIR/ai-usage` when that variable is set, then forwards stdin to the latest `claude-hud` plugin when available.
 
 ### System Monitor
 
@@ -117,9 +117,9 @@ There is no automated publish/deploy workflow. Build and link the local `.sdPlug
 
 ### Claude key shows `no data`
 
-**Cause:** The status-line wrapper has not received a payload with `seven_day.used_percentage`, or `jq` is unavailable.
+**Cause:** The status-line wrapper has not received a payload with `seven_day.used_percentage`, `jq` is unavailable, or Claude Code runs with a `CLAUDE_CONFIG_DIR` that differs from the key's **Claude directory**.
 
-**Fix:** Run Claude Code once with the wrapper configured; install/verify `jq`; inspect `~/.claude/ai-usage/claude.json`.
+**Fix:** Run Claude Code once with the wrapper configured; install/verify `jq`; inspect `~/.claude/ai-usage/claude.json`. With `CLAUDE_CONFIG_DIR` set, enter the same value as the key's **Claude directory** and inspect `ai-usage/claude.json` under it.
 
 ### Reading is stale
 

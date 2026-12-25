@@ -19,6 +19,17 @@ import {
  */
 const DEFAULT_CLAUDE_DIR = path.join(os.homedir(), ".claude", "ai-usage");
 
+/**
+ * Maps a configured Claude directory, the value of `CLAUDE_CONFIG_DIR`, to the directory the snapshot
+ * script writes under it, or `undefined` when none is configured.
+ *
+ * No shell expands a value typed into the Property Inspector, so a leading `~` is expanded here.
+ */
+export function claudeSnapshotDir(configDir: string | undefined): string | undefined {
+	const trimmed = configDir?.trim();
+	return trimmed ? path.join(trimmed.replace(/^~(?=$|[\\/])/, () => os.homedir()), "ai-usage") : undefined;
+}
+
 /** Herdr's own status-line capture; the app home honours `HERDR_APP_HOME` before its default. */
 export function herdrSnapshotPath(env: NodeJS.ProcessEnv = process.env): string {
 	const home = env.HERDR_APP_HOME || path.join(os.homedir(), ".config", "herdr-app");
@@ -38,15 +49,19 @@ const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * Reads the newest weekly rate-limit observation captured by a Claude Code status line.
+ *
+ * Herdr's capture does not say which account it belongs to, so an explicit `dir` is read on its own:
+ * otherwise a key set to one account could show another account's percentage.
  */
 export async function readClaudeUsage(
-	dir = DEFAULT_CLAUDE_DIR,
-	herdrSnapshot = dir === DEFAULT_CLAUDE_DIR ? herdrSnapshotPath() : undefined
+	dir?: string,
+	herdrSnapshot = dir === undefined ? herdrSnapshotPath() : undefined
 ): Promise<UsageReading> {
+	const snapshotDir = dir ?? DEFAULT_CLAUDE_DIR;
 	const herdr = herdrSnapshot === undefined ? undefined : await readHerdrSnapshot(herdrSnapshot);
 	let latest: Omit<UsageReading, "history">;
 	try {
-		const wrapper = await readWrapperSnapshot(path.join(dir, SNAPSHOT_FILE));
+		const wrapper = await readWrapperSnapshot(path.join(snapshotDir, SNAPSHOT_FILE));
 		latest = herdr !== undefined && herdr.observedAt > wrapper.observedAt ? herdr : wrapper;
 	} catch (error) {
 		if (herdr === undefined || !(error instanceof NoUsageDataError)) {
@@ -56,7 +71,7 @@ export async function readClaudeUsage(
 	}
 	// The wrapper history still drives the burn-rate estimate when Herdr holds the newer reading, but a
 	// stale wrapper can hold samples from an earlier window that the monotonic reset heuristic cannot see.
-	const history = await readHistory(path.join(dir, HISTORY_FILE));
+	const history = await readHistory(path.join(snapshotDir, HISTORY_FILE));
 	const windowStart = latest.resetsAt === undefined ? undefined : latest.resetsAt.getTime() - WEEK_MS;
 	return {
 		...latest,
