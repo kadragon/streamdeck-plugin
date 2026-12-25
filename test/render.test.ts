@@ -107,7 +107,7 @@ test("break timer face labels every phase in English and never animates", () => 
 	assert.match(idle, />READY</);
 	assert.match(idle, />25:00</);
 
-	const running = decodeImage(renderBreakTimerKey({ phase: "running", endsAt: 0, remainingMs: 61_500 }, 25 * 60_000));
+	const running = decodeImage(renderBreakTimerKey({ phase: "running", remainingMs: 61_500 }, 25 * 60_000));
 	assert.match(running, />FOCUS</);
 	assert.match(running, />1:02</);
 

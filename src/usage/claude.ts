@@ -17,7 +17,7 @@ import {
  * Claude Code does not persist rate-limit percentages anywhere on disk; it only pushes them to the
  * status line on stdin. The snapshot script is what turns that transient payload into files.
  */
-export const DEFAULT_CLAUDE_DIR = path.join(os.homedir(), ".claude", "ai-usage");
+const DEFAULT_CLAUDE_DIR = path.join(os.homedir(), ".claude", "ai-usage");
 
 /** Herdr's own status-line capture; the app home honours `HERDR_APP_HOME` before its default. */
 export function herdrSnapshotPath(env: NodeJS.ProcessEnv = process.env): string {

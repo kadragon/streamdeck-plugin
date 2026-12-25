@@ -12,7 +12,7 @@ const INTERVAL = 25 * MINUTE;
 test("a press cycles idle -> running -> paused -> running and keeps the remaining time", () => {
 	let now = 1_000_000;
 	let state = pressBreakTimer(IDLE, INTERVAL, now);
-	assert.deepEqual(resolveBreakTimer(state, now), { phase: "running", remainingMs: INTERVAL, endsAt: now + INTERVAL });
+	assert.deepEqual(resolveBreakTimer(state, now), { phase: "running", remainingMs: INTERVAL });
 
 	now += 10 * MINUTE;
 	state = pressBreakTimer(state, INTERVAL, now);
@@ -42,7 +42,7 @@ test("reaching the end time shows a break and never restarts on its own", () => 
 test("a clock jump from sleep resolves against the absolute end time", () => {
 	const running = pressBreakTimer(IDLE, INTERVAL, 0);
 
-	assert.deepEqual(resolveBreakTimer(running, 20 * MINUTE), { phase: "running", remainingMs: 5 * MINUTE, endsAt: INTERVAL });
+	assert.deepEqual(resolveBreakTimer(running, 20 * MINUTE), { phase: "running", remainingMs: 5 * MINUTE });
 	assert.deepEqual(resolveBreakTimer(running, 8 * 60 * MINUTE), { phase: "break" });
 
 	// A press that lands after the end time while the key still showed a countdown starts a new cycle

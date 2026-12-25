@@ -13,7 +13,7 @@ export type BreakTimerState =
 /** What the key face shows at a given moment; `break` is derived from the clock, never scheduled. */
 export type BreakTimerView =
 	| { phase: "idle" }
-	| { phase: "running"; endsAt: number; remainingMs: number }
+	| { phase: "running"; remainingMs: number }
 	| { phase: "paused"; remainingMs: number }
 	| { phase: "break" };
 
@@ -42,7 +42,7 @@ export function resolveBreakTimer(state: BreakTimerState, now: number): BreakTim
 	}
 
 	const remainingMs = state.endsAt - now;
-	return remainingMs > 0 ? { phase: "running", endsAt: state.endsAt, remainingMs } : { phase: "break" };
+	return remainingMs > 0 ? { phase: "running", remainingMs } : { phase: "break" };
 }
 
 /**
