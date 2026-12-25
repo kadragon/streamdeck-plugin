@@ -91,23 +91,33 @@ async function readWrapperSnapshot(snapshotPath: string): Promise<Omit<UsageRead
 		throw new NoUsageDataError(`Claude usage snapshot not found: ${snapshotPath}`);
 	}
 
+	const observation = parseWrapperObservation(raw);
+	if (observation === undefined) {
+		throw new NoUsageDataError(`Claude usage snapshot has no usable weekly observation: ${snapshotPath}`);
+	}
+
+	return observation;
+}
+
+/**
+ * Parses one observation as the wrapper script records it, or `undefined` when it cannot be used.
+ *
+ * The script writes the same JSON object to the snapshot and to each history line, so both are read here.
+ */
+function parseWrapperObservation(json: string): Omit<UsageReading, "history"> | undefined {
 	let snapshot: any;
 	try {
-		snapshot = JSON.parse(raw);
+		snapshot = JSON.parse(json);
 	} catch {
-		throw new NoUsageDataError(`Claude usage snapshot is not valid JSON: ${snapshotPath}`);
+		return undefined;
 	}
 
 	const weekly = snapshot?.seven_day;
-	if (!isUsagePercent(weekly?.used_percentage)) {
-		throw new NoUsageDataError("snapshot has no seven_day.used_percentage");
-	}
-
 	// Without a timestamp the reading cannot be judged fresh, and dating it to the epoch would render a
 	// twenty-thousand-day "ago" caption. No usable time means no usable reading.
 	const observedAt = parseUsageTimestamp(snapshot?.updated_at);
-	if (observedAt === undefined) {
-		throw new NoUsageDataError("snapshot has no usable updated_at");
+	if (!isUsagePercent(weekly?.used_percentage) || observedAt === undefined) {
+		return undefined;
 	}
 
 	return {
@@ -132,22 +142,7 @@ async function readHistory(historyPath: string): Promise<UsageSample[]> {
 		.split("\n")
 		.slice(-MAX_HISTORY_LINES)
 		.flatMap((line) => {
-			if (line.trim() === "") {
-				return [];
-			}
-
-			try {
-				const record = JSON.parse(line);
-				const at = parseUsageTimestamp(record?.updated_at);
-				const usedPercent = record?.seven_day?.used_percentage;
-
-				if (!isUsagePercent(usedPercent) || at === undefined) {
-					return [];
-				}
-
-				return [{ at, usedPercent }];
-			} catch {
-				return [];
-			}
+			const observation = parseWrapperObservation(line);
+			return observation === undefined ? [] : [{ at: observation.observedAt, usedPercent: observation.usedPercent }];
 		});
 }

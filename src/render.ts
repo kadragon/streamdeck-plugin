@@ -247,13 +247,13 @@ function renderCaption(caption: string, color: string): string {
 /**
  * Scales a font size down until the given number of characters fits within {@link TEXT_MAX_WIDTH}.
  */
-function fitFontSize(charCount: number, preferred: number, minimum: number, maxWidth = TEXT_MAX_WIDTH): number {
+function fitFontSize(charCount: number, preferred: number, minimum: number): number {
 	const width = charCount * CHAR_WIDTH_RATIO * preferred;
-	if (width <= maxWidth) {
+	if (width <= TEXT_MAX_WIDTH) {
 		return preferred;
 	}
 
-	return round(Math.max(minimum, (preferred * maxWidth) / width));
+	return round(Math.max(minimum, (preferred * TEXT_MAX_WIDTH) / width));
 }
 
 /**

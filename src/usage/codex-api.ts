@@ -37,7 +37,7 @@ type ApiRateLimitWindow = {
 /**
  * The credentials the Codex CLI stores after an OAuth login.
  */
-export type CodexAuth = {
+type CodexAuth = {
 	accessToken: string;
 	accountId?: string;
 };
@@ -142,7 +142,7 @@ export function defaultFetch(): typeof fetch {
 }
 
 /** Default location of the credentials the Codex CLI writes at login. */
-export function defaultAuthPath(): string {
+function defaultAuthPath(): string {
 	return path.join(os.homedir(), ".codex", "auth.json");
 }
 
@@ -152,8 +152,10 @@ export function defaultAuthPath(): string {
  * The access token is a JWT with a roughly ten-day lifetime. Checking `exp` locally keeps an expired
  * token from costing a network round-trip per refresh: the request could only ever come back 401, and
  * this plugin deliberately does not renew the token (running `codex` once makes the CLI do it).
+ *
+ * Kept private to this file, the only one allowed to open a network client, so no other code can hold the token.
  */
-export async function readCodexAuth(authPath: string, now: Date): Promise<CodexAuth | undefined> {
+async function readCodexAuth(authPath: string, now: Date): Promise<CodexAuth | undefined> {
 	let parsed: any;
 	try {
 		parsed = JSON.parse(await fs.readFile(authPath, "utf8"));
