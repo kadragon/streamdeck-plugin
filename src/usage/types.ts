@@ -11,8 +11,8 @@ export type UsageSample = {
 	usedPercent: number;
 };
 
-export const MIN_USAGE_PERCENT = 0;
-export const MAX_USAGE_PERCENT = 100;
+const MIN_USAGE_PERCENT = 0;
+const MAX_USAGE_PERCENT = 100;
 
 /** Returns true only for a percentage that can safely be shown as quota usage. */
 export function isUsagePercent(value: unknown): value is number {

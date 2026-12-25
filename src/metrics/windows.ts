@@ -16,8 +16,6 @@ export type NvidiaGpuMetrics = {
 	index: number;
 	usagePercent?: number;
 	temperatureC?: number;
-	memoryUsedMiB?: number;
-	memoryTotalMiB?: number;
 	memoryUsagePercent?: number;
 	powerW?: number;
 };
@@ -204,8 +202,6 @@ export function parseNvidiaMetrics(stdout: string): NvidiaGpuMetrics[] {
 				index: parsedIndex,
 				usagePercent: asPercent(usage),
 				temperatureC: asTemperature(temperature),
-				memoryUsedMiB: used,
-				memoryTotalMiB: total,
 				memoryUsagePercent,
 				powerW: asReading("watts", power)
 			}];
