@@ -12,6 +12,13 @@
 				<option value="codex">Codex CLI</option>
 			</sdpi-select>
 		</sdpi-item>
+		<sdpi-item label="Claude directory">
+			<sdpi-textfield setting="claudeConfigDir" placeholder="~/.claude"></sdpi-textfield>
+		</sdpi-item>
+		<p class="sdpi-info">
+			Only for Claude Code: enter the same directory as CLAUDE_CONFIG_DIR to show that account.
+			Leave it blank to read ~/.claude and Herdr.
+		</p>
 		<sdpi-item label="Refresh">
 			<sdpi-range setting="refreshSeconds" default="60" min="15" max="600" step="15" showlabels>
 				<span slot="min">15s</span>

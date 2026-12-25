@@ -11,7 +11,7 @@ import {
 
 import { formatCountdown, renderKey } from "../render";
 import { projectExhaustion } from "../usage/burn-rate";
-import { readClaudeUsage } from "../usage/claude";
+import { claudeSnapshotDir, readClaudeUsage } from "../usage/claude";
 import { readCodexUsage } from "../usage/codex";
 import type { CodexApiFailure } from "../usage/codex-api";
 import { NoUsageDataError, type UsageReading, type UsageSource } from "../usage/types";
@@ -22,6 +22,8 @@ import { NoUsageDataError, type UsageReading, type UsageSource } from "../usage/
 type WeeklyLimitSettings = {
 	source?: UsageSource;
 	refreshSeconds?: number;
+	/** Claude Code directory to read, the value of `CLAUDE_CONFIG_DIR`; blank reads `~/.claude` and Herdr. */
+	claudeConfigDir?: string;
 	/** Usage page opened on press; blank falls back to {@link DEFAULT_DASHBOARDS}. */
 	dashboardUrl?: string;
 	/** Percentage at which the number turns red. */
@@ -49,8 +51,8 @@ const DEFAULT_DASHBOARDS: Record<UsageSource, string> = {
  * Readers take the caller's clock, because the Codex source dates an endpoint answer that carries no
  * observation time of its own; the Claude source reads only files and ignores it.
  */
-const READERS: Record<UsageSource, (now: Date) => Promise<UsageReading>> = {
-	claude: () => readClaudeUsage(),
+const READERS: Record<UsageSource, (now: Date, settings: WeeklyLimitSettings) => Promise<UsageReading>> = {
+	claude: (_now, settings) => readClaudeUsage(claudeSnapshotDir(settings.claudeConfigDir)),
 	codex: (now) => readCodexUsage(undefined, { now, onFailure: (failure) => streamDeck.logger.warn(usageEndpointMessage(failure)) })
 };
 
@@ -212,7 +214,7 @@ export class WeeklyLimit extends SingletonAction<WeeklyLimitSettings> {
 	async #readImage(source: UsageSource, settings: WeeklyLimitSettings): Promise<string> {
 		let reading: UsageReading;
 		try {
-			reading = await READERS[source](new Date());
+			reading = await READERS[source](new Date(), settings);
 		} catch (err) {
 			if (!(err instanceof NoUsageDataError)) {
 				streamDeck.logger.error(`failed to read ${source} usage`, err);

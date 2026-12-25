@@ -70,7 +70,9 @@ plugin -> actions -> render
 
 Claude uses the newest valid status-line observation from `~/.claude/ai-usage/claude.json` or Herdr's
 `data/account-usage-claude.json` under `HERDR_APP_HOME` (default `~/.config/herdr-app`). Only the wrapper snapshot uses its adjacent
-`claude-history.jsonl` for burn-rate estimates. Codex data comes from
+`claude-history.jsonl` for burn-rate estimates. A key with a **Claude directory** (the value of
+`CLAUDE_CONFIG_DIR`) reads only `ai-usage/` under that directory and never the Herdr file, because that file does
+not identify its account. Codex data comes from
 `~/.codex/sessions/**/rollout-*.jsonl` plus one usage-only endpoint — `GET
 https://chatgpt.com/backend-api/wham/usage`, the same request the Codex CLI polls — authorised with the
 user's own local credentials from `~/.codex/auth.json`. The endpoint supplies the current percentage and

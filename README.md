@@ -40,7 +40,7 @@ below 60 C, amber from 60 through 79.9 C, and red at 80 C or higher.
 | Source | Origin | Freshness |
 | --- | --- | --- |
 | Codex CLI | `GET https://chatgpt.com/backend-api/wham/usage` (the request the Codex CLI itself polls), authorised with `~/.codex/auth.json`; falls back to `~/.codex/sessions/**/rollout-*.jsonl` → last `token_count` event's `rate_limits` window whose `window_minutes` is closest to 10080 (7 days) | Live, or as of the last Codex turn when the endpoint is unavailable |
-| Claude Code | `~/.claude/ai-usage/claude.json` (+ `claude-history.jsonl`), written by `scripts/statusline-usage-snapshot.sh` | As of the last status-line render |
+| Claude Code | `~/.claude/ai-usage/claude.json`, or the same file under the key's **Claude directory** (+ `claude-history.jsonl`), written by `scripts/statusline-usage-snapshot.sh` | As of the last status-line render |
 
 The Codex key therefore keeps refreshing even while you are not running Codex; the rollout files are
 still read, because they carry the observation history the burn-rate estimate needs. The access token in
@@ -56,6 +56,19 @@ Claude Code does not persist rate-limit percentages anywhere. It pushes them to 
 stdin and nowhere else, so `scripts/statusline-usage-snapshot.sh` wraps the status line: it tees the
 payload into a JSON snapshot and then forwards it untouched to the real status line command
 (claude-hud). Without that wrapper the Claude key shows `no data`.
+
+### Claude Code with `CLAUDE_CONFIG_DIR`
+
+The wrapper writes to `$CLAUDE_CONFIG_DIR/ai-usage`, or `~/.claude/ai-usage` when the variable is not
+set. The Stream Deck app usually cannot see a variable set in a shell, so tell the key instead: set its
+**Claude directory** to the same value as `CLAUDE_CONFIG_DIR`, without the `ai-usage` part. Use an
+absolute path or one starting with `~`. On Windows write it as `C:\Users\me\.claude-work`, not the Git
+Bash form `/c/Users/me/.claude-work`.
+
+A blank setting reads `~/.claude/ai-usage` and Herdr's own Claude capture, whichever is newer. A key with
+a directory reads only that directory: Herdr's capture does not say which account it belongs to. If you
+run two accounts, set the directory on both keys, `~/.claude` for the default account, so neither key can
+show the other account's value.
 
 A reading older than six hours is marked stale — amber dot, amber caption, dimmed number — because it
 means the tool itself has not run recently, not that usage is at zero. The caption wording keeps the
@@ -112,6 +125,7 @@ it is not required to run the plugin locally.
 Each key's Property Inspector exposes:
 
 - **Source** — Claude Code or Codex CLI
+- **Claude directory** — the `CLAUDE_CONFIG_DIR` of the account to show; blank reads `~/.claude` (Claude Code only)
 - **Refresh** — how often the local files are re-read (15–600s, default 60s)
 - **Alert at** — percentage at which the number turns red (50–100%, default 90%)
 - **Usage page** — the URL a press opens; blank falls back to the default for the source

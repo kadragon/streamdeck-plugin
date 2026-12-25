@@ -14,6 +14,7 @@
 
 set -uo pipefail
 
+# The plugin cannot see CLAUDE_CONFIG_DIR; a key reads this directory through its "Claude directory" setting.
 SNAPSHOT_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/ai-usage"
 SNAPSHOT="$SNAPSHOT_DIR/claude.json"
 HISTORY="$SNAPSHOT_DIR/claude-history.jsonl"
