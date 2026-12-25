@@ -72,6 +72,9 @@ const SYSTEM_FOOTER_BASELINE = 131;
 /** Font used by key faces whose text is part of the rendered SVG rather than Stream Deck's title layer. */
 const KEY_FONT_FAMILY = "Segoe UI, Helvetica, Arial, sans-serif";
 
+/** Attributes for text whose digits change in place: equal-width digits keep it from shifting between updates. */
+const TABULAR_DIGITS = `style="font-variant-numeric:tabular-nums" font-feature-settings="'tnum'"`;
+
 /**
  * Per-source branding for the key face; the accent colour is what tells the two keys apart at a glance.
  *
@@ -198,7 +201,7 @@ export function renderBreakTimerKey(view: BreakTimerView, intervalMs: number): s
 	return keyImage(phase.background, `<rect x="8" y="8" width="128" height="128" rx="14" fill="#0B1220" opacity="0.52" stroke="${phase.accent}" stroke-width="2"/>
 <g font-family="${KEY_FONT_FAMILY}" text-anchor="middle">
 <text x="72" y="${SYSTEM_HEADER_BASELINE}" fill="${phase.accent}" font-size="21" font-weight="700" letter-spacing="1.2">${escapeText(phase.header)}</text>
-<text x="72" y="${SYSTEM_VALUE_BASELINE}" fill="${valueColor}" font-size="${valueSize}" font-weight="700" style="font-variant-numeric:tabular-nums" font-feature-settings="'tnum'">${escapeText(value)}</text>
+<text x="72" y="${SYSTEM_VALUE_BASELINE}" fill="${valueColor}" font-size="${valueSize}" font-weight="700" ${TABULAR_DIGITS}>${escapeText(value)}</text>
 <text x="72" y="${SYSTEM_FOOTER_BASELINE - 6}" fill="#9AA0A8" font-size="${fitFontSize(phase.footer.length, 14, 11)}" font-weight="600">${escapeText(phase.footer)}</text>
 </g>`);
 }
@@ -228,7 +231,7 @@ function renderValue(hasReading: boolean, percent: number, color: string, stale:
 	// The "%" sign rides along at 45% of the number's size, so both shrink together on a 3-digit value.
 	const size = fitFontSize(digits.length + 0.45, 66, 44);
 
-	return `<text x="72" y="97" fill="${color}" font-size="${size}" font-weight="700" opacity="${opacity}" style="font-variant-numeric:tabular-nums" font-feature-settings="'tnum'">${escapeText(digits)}<tspan font-size="${round(size * 0.45)}" dy="-3">%</tspan></text>`;
+	return `<text x="72" y="97" fill="${color}" font-size="${size}" font-weight="700" opacity="${opacity}" ${TABULAR_DIGITS}>${escapeText(digits)}<tspan font-size="${round(size * 0.45)}" dy="-3">%</tspan></text>`;
 }
 
 /**
@@ -241,7 +244,7 @@ function renderCaption(caption: string, color: string): string {
 
 	const size = fitFontSize(caption.length, 21, 15);
 
-	return `<text x="72" y="128" fill="${color}" font-size="${size}" font-weight="600" style="font-variant-numeric:tabular-nums" font-feature-settings="'tnum'">${escapeText(caption)}</text>`;
+	return `<text x="72" y="128" fill="${color}" font-size="${size}" font-weight="600" ${TABULAR_DIGITS}>${escapeText(caption)}</text>`;
 }
 
 /**
@@ -329,7 +332,7 @@ function isSystemValue(metric: SystemMetricKind, value: number | undefined): val
 function renderSystemValue(metric: SystemMetricKind, value: number | undefined, unit: SystemMonitorFace["unit"], color: string, status: SystemMonitorFace["status"]): string {
 	const formatted = formatSystemMetric(metric, value, unit);
 	const size = fitFontSize(formatted.length, 44, 24);
-	return `<text x="72" y="${SYSTEM_VALUE_BASELINE}" fill="${color}" font-size="${size}" font-weight="700" text-anchor="middle" opacity="${status === "stale" ? STALE_OPACITY : 1}" style="font-variant-numeric:tabular-nums" font-feature-settings="'tnum'">${escapeText(formatted)}</text>`;
+	return `<text x="72" y="${SYSTEM_VALUE_BASELINE}" fill="${color}" font-size="${size}" font-weight="700" text-anchor="middle" opacity="${status === "stale" ? STALE_OPACITY : 1}" ${TABULAR_DIGITS}>${escapeText(formatted)}</text>`;
 }
 
 /**
@@ -357,7 +360,7 @@ function renderSystemTemperature(face: SystemMonitorFace, color: string): string
 		return "";
 	}
 
-	return `<text x="130" y="${SYSTEM_FOOTER_BASELINE}" fill="${color}" font-size="14" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums" font-feature-settings="'tnum'">${Math.round(temperature)}&#176;</text>`;
+	return `<text x="130" y="${SYSTEM_FOOTER_BASELINE}" fill="${color}" font-size="14" font-weight="700" text-anchor="end" ${TABULAR_DIGITS}>${Math.round(temperature)}&#176;</text>`;
 }
 
 /** The metrics whose reading is accompanied by a temperature sensor. */
