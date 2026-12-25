@@ -99,8 +99,9 @@ export type CodexUsageOptions = {
 	authPath?: string;
 	fetchImpl?: typeof fetch;
 	/**
-	 * Reports why a request produced no reading. Called once per live attempt, never on a cache hit,
-	 * so the existing backoff also caps how often a persistent failure is reported.
+	 * Reports why a request produced no reading. Called once per live attempt, never on a cache hit or
+	 * for a read that joined another's request, so the existing backoff also caps how often a
+	 * persistent failure is reported.
 	 *
 	 * This layer reads files and sockets only; the SDK logger belongs to the action that owns it.
 	 */
@@ -176,6 +177,9 @@ export async function readCodexAuth(authPath: string, now: Date): Promise<CodexA
 /** The last outcome, so a key ticking every second does not authenticate against the endpoint every second. */
 let cache: { at: Date; value?: CodexApiUsage; failures: number } | undefined;
 
+/** The request being made right now, so reads that overlap wait for its answer instead of sending their own. */
+let inFlight: Promise<CodexApiUsage | undefined> | undefined;
+
 /**
  * Discards the memoised outcome.
  *
@@ -201,7 +205,8 @@ function reuseWindowMs(failures: number): number {
  * The answer is memoised: keys tick once a second and may be configured to refresh far faster than the
  * quota can move, so the request rate is pinned to {@link MIN_REFETCH_MS} — the interval the Codex CLI
  * itself polls at — regardless of how often this is called. Reuse is judged against the caller's clock,
- * never a wall clock, so the behaviour is deterministic under test.
+ * never a wall clock, so the behaviour is deterministic under test. A read that starts while a request
+ * is still running joins it, with the options of the read that sent it.
  *
  * Every failure mode — missing credentials, non-200, network error, timeout, unparseable or invalid
  * body — collapses to `undefined` so the caller can fall back to the rollout files unchanged. This is
@@ -213,6 +218,16 @@ export async function fetchCodexUsage(options: CodexUsageOptions): Promise<Codex
 		return cache.value;
 	}
 
+	inFlight ??= refreshCache(options).finally(() => {
+		inFlight = undefined;
+	});
+	return inFlight;
+}
+
+/**
+ * Sends one usage request, reports its failure, and memoises the outcome.
+ */
+async function refreshCache(options: CodexUsageOptions): Promise<CodexApiUsage | undefined> {
 	const { value, failure } = await requestCodexUsage(options);
 	if (failure !== undefined) {
 		try {
