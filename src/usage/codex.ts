@@ -39,6 +39,9 @@ type RolloutFile = {
 /** The sorted observations, kept so an untouched rollout set does not have to be re-read. */
 let cached: { fingerprint: string; observations: Observation[] } | undefined;
 
+// A cached API observation can outlive the rollout that supplied its countdown.
+const borrowedResets = new WeakMap<Observation, Date>();
+
 /**
  * Reads the weekly rate-limit percentage Codex reports, preferring the live usage endpoint.
  *
@@ -67,7 +70,11 @@ export async function readCodexUsage(
 		// Rollouts may have advanced while the API answer was cached.
 		const earlier = observations.filter(({ at }) => at <= api.at);
 		const rolloutReset = earlier.at(-1)?.resetsAt;
-		const resetsAt = api.resetsAt ?? (rolloutReset !== undefined && rolloutReset > api.at ? rolloutReset : undefined);
+		let resetsAt = api.resetsAt ?? borrowedResets.get(api);
+		if (resetsAt === undefined && rolloutReset !== undefined && rolloutReset > api.at) {
+			resetsAt = rolloutReset;
+			borrowedResets.set(api, resetsAt);
+		}
 		return {
 			usedPercent: api.usedPercent,
 			resetsAt,
