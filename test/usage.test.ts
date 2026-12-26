@@ -452,6 +452,27 @@ test("Codex cache hits cannot extend a short burn sample or borrow a later rollo
 	});
 });
 
+test("Codex cached countdown survives the old rollout leaving the scan", async () => {
+	await withCodexDirectory(async (directory) => {
+		const authPath = await writeAuth(directory, later(NOW, 3600));
+		const fetchImpl = stubFetch(200, usageBody({ primary: { used_percent: 25, limit_window_seconds: 604800 } }));
+		const read = (now: Date) => readCodexUsage(directory, { now, authPath, fetchImpl });
+		const oldReset = later(NOW, 3 * 86400);
+		const newReset = later(NOW, 4 * 86400);
+		await writeSession(directory, 10, [[20, later(NOW, -13 * 3600).toISOString(), oldReset]]);
+		assert.deepEqual((await read(NOW)).resetsAt, oldReset);
+
+		await writeSession(directory, 23, [[26, later(NOW, 20).toISOString(), newReset]]);
+		const cached = await read(later(NOW, 30));
+		assert.deepEqual(cached.resetsAt, oldReset);
+		assert.deepEqual(cached.history, []);
+		assert.equal(fetchImpl.calls, 1);
+
+		assert.deepEqual((await read(later(NOW, 61))).resetsAt, newReset);
+		assert.equal(fetchImpl.calls, 2);
+	});
+});
+
 test("Codex API backs off after a failure and cancels the unread body", async () => {
 	await withCodexDirectory(async (directory) => {
 		const authPath = await writeAuth(directory, new Date("2026-08-20T00:00:00.000Z"));
