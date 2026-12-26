@@ -58,6 +58,8 @@ export class UnsupportedSystemMetricsError extends Error {
 }
 
 const EXEC_OPTIONS = {
+	// A stalled command would hold the shared sample open across every refresh, including wake.
+	timeout: 2 * DEFAULT_SAMPLE_INTERVAL_MS,
 	maxBuffer: MAX_BUFFER,
 	windowsHide: true
 };
