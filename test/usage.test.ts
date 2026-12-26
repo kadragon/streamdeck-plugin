@@ -403,6 +403,33 @@ test("Codex API is re-polled at most once a minute", async () => {
 	});
 });
 
+test("Codex cache hits cannot extend a short burn sample or borrow a later rollout", async () => {
+	await withCodexDirectory(async (directory) => {
+		const authPath = await writeAuth(directory, later(NOW, 3600));
+		const fetchImpl = stubFetch(200, usageBody({ primary: { used_percent: 25, limit_window_seconds: 604800 } }));
+		const read = (now: Date) => readCodexUsage(directory, { now, authPath, fetchImpl });
+		await writeRollout(directory, 20, later(NOW, -570).toISOString());
+
+		assert.equal(projectExhaustion(await read(NOW), NOW), undefined);
+		const after = later(NOW, 30);
+		const cached = await read(after);
+		assert.equal(projectExhaustion(cached, after), undefined);
+		assert.deepEqual(cached.observedAt, NOW);
+
+		await writeRollout(directory, 26, after.toISOString(), later(NOW, 3600).toISOString());
+		const reused = await read(later(NOW, 45));
+		assert.equal(reused.usedPercent, 25);
+		assert.deepEqual(reused.history, []);
+		assert.equal(reused.resetsAt, undefined);
+		assert.equal(fetchImpl.calls, 1);
+
+		const refreshed = await read(later(NOW, 61));
+		assert.deepEqual(refreshed.observedAt, later(NOW, 61));
+		assert.deepEqual(refreshed.history, [{ at: after, usedPercent: 26 }]);
+		assert.deepEqual(refreshed.resetsAt, later(NOW, 3600));
+	});
+});
+
 test("Codex API backs off after a failure and cancels the unread body", async () => {
 	await withCodexDirectory(async (directory) => {
 		const authPath = await writeAuth(directory, new Date("2026-08-20T00:00:00.000Z"));
@@ -446,6 +473,7 @@ test("overlapping Codex API reads share one request and its answer", async () =>
 		held.answer(Response.json(usageBody({ primary: { used_percent: 42, limit_window_seconds: 604800 } })));
 
 		assert.deepEqual((await Promise.all([first, second])).map((usage) => usage?.usedPercent), [42, 42]);
+		assert.deepEqual((await second)?.at, NOW);
 		assert.equal(other.calls, 0);
 
 		// The shared request is over, so the next minute asks again instead of replaying it.
