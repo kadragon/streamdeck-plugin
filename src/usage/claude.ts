@@ -148,7 +148,10 @@ async function readHistory(historyPath: string, latest: Omit<UsageReading, "hist
 		return [];
 	}
 
-	let start = latest.resetsAt === undefined ? -Infinity : latest.resetsAt.getTime() - WEEK_MS;
+	// A known window includes its start. Two readings exactly a week apart cannot share a window.
+	let start = latest.resetsAt === undefined
+		? latest.observedAt.getTime() - WEEK_MS + 1
+		: latest.resetsAt.getTime() - WEEK_MS;
 	const samples: UsageSample[] = [];
 	for (const line of raw.split("\n").slice(-MAX_HISTORY_LINES)) {
 		const observation = parseWrapperObservation(line);
