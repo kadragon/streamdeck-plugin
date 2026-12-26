@@ -16,6 +16,9 @@ const TEXT_MAX_WIDTH = 126;
  */
 const CHAR_WIDTH_RATIO = 0.56;
 
+/** Uppercase System Monitor headers include 1.2px of tracking and wide letters such as W. */
+const SYSTEM_HEADER_WIDTH_RATIO = 0.7;
+
 /** Colour used for the number past the alert threshold, and for a caption warning of early exhaustion. */
 const DANGER_COLOR = "#FF5A5F";
 
@@ -155,7 +158,7 @@ export function renderSystemMonitor(face: SystemMonitorFace): string {
 
 	return keyImage(temperature.background, `<rect x="8" y="8" width="128" height="128" rx="14" fill="#0B1220" opacity="0.52" stroke="${temperature.accent}" stroke-width="2"/>
 <g font-family="${KEY_FONT_FAMILY}">
-<text x="72" y="${SYSTEM_HEADER_BASELINE}" fill="#F2F4F7" font-size="${fitFontSize(headerLabel.length, 21, 13)}" font-weight="700" text-anchor="middle" letter-spacing="1.2">${escapeText(headerLabel)}</text>
+<text x="72" y="${SYSTEM_HEADER_BASELINE}" fill="#F2F4F7" font-size="${fitFontSize(headerLabel.length, 21, 13, SYSTEM_HEADER_WIDTH_RATIO)}" font-weight="700" text-anchor="middle" letter-spacing="1.2">${escapeText(headerLabel)}</text>
 ${renderSystemValue(face.metric, face.value, face.unit, usageColor, face.status)}
 ${renderSystemGauge(face.metric, face.value, systemMonitorAccent(face), face.status)}
 ${renderSystemStatus(face.status)}
@@ -250,8 +253,8 @@ function renderCaption(caption: string, color: string): string {
 /**
  * Scales a font size down until the given number of characters fits within {@link TEXT_MAX_WIDTH}.
  */
-function fitFontSize(charCount: number, preferred: number, minimum: number): number {
-	const width = charCount * CHAR_WIDTH_RATIO * preferred;
+function fitFontSize(charCount: number, preferred: number, minimum: number, widthRatio = CHAR_WIDTH_RATIO): number {
+	const width = charCount * widthRatio * preferred;
 	if (width <= TEXT_MAX_WIDTH) {
 		return preferred;
 	}
@@ -331,7 +334,7 @@ function isSystemValue(metric: SystemMetricKind, value: number | undefined): val
 
 function renderSystemValue(metric: SystemMetricKind, value: number | undefined, unit: SystemMonitorFace["unit"], color: string, status: SystemMonitorFace["status"]): string {
 	const formatted = formatSystemMetric(metric, value, unit);
-	const size = fitFontSize(formatted.length, 44, 24);
+	const size = fitFontSize(formatted.length, 44, 18);
 	return `<text x="72" y="${SYSTEM_VALUE_BASELINE}" fill="${color}" font-size="${size}" font-weight="700" text-anchor="middle" opacity="${status === "stale" ? STALE_OPACITY : 1}" ${TABULAR_DIGITS}>${escapeText(formatted)}</text>`;
 }
 

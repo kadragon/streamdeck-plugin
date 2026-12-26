@@ -49,6 +49,18 @@ test("temperature is shown as a value on the metrics that measure one", () => {
 	assert.doesNotMatch(decodeImage(renderSystemMonitor({ metric: "memory", value: 20, temperatureC: 40 })), /&#176;/);
 });
 
+test("System Monitor fits long GPU headers and throughput on the key", () => {
+	const sizes = (image: string) => [...decodeImage(image).matchAll(/<text [^>]*font-size="([\d.]+)"[^>]*>([^<]+)<\/text>/g)]
+		.map(([, size, text]) => [text, Number(size)] as const);
+
+	// Segoe UI Bold at the old sizes measured 153px and 162px on a 144px key.
+	const gpu = new Map(sizes(renderSystemMonitor({ metric: "gpu-power", gpuIndex: 1, value: 125.4 })));
+	const network = new Map(sizes(renderSystemMonitor({ metric: "network", value: 12345.6 })));
+	assert.ok(gpu.get("GPU POWER #1")! <= 17);
+	assert.ok(network.get("12345.6 Mbps")! <= 20);
+	assert.deepEqual(sizes(renderSystemMonitor({ metric: "cpu", value: 50 })), [["CPU", 21], ["50%", 44]]);
+});
+
 test("header names the GPU index only when it is not the default GPU", () => {
 	assert.match(decodeImage(renderSystemMonitor({ metric: "gpu", value: 20, gpuIndex: 1 })), />GPU #1</);
 	assert.match(decodeImage(renderSystemMonitor({ metric: "gpu", value: 20, gpuIndex: 0 })), />GPU</);
