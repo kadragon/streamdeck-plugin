@@ -501,11 +501,11 @@ test("Codex rollout picks the window closest to a week and ignores burst windows
 });
 
 /** Writes a rollout started at `startHour` on 2026-08-09 and last written with its newest observation. */
-async function writeSession(directory: string, startHour: number, observations: [usedPercent: number, timestamp: string][]): Promise<void> {
+async function writeSession(directory: string, startHour: number, observations: [usedPercent: number, timestamp: string, reset?: Date][]): Promise<void> {
 	const file = path.join(directory, `rollout-2026-08-09T${String(startHour).padStart(2, "0")}-00-00-test.jsonl`);
-	await fs.writeFile(file, observations.map(([usedPercent, timestamp]) => JSON.stringify({
+	await fs.writeFile(file, observations.map(([usedPercent, timestamp, reset]) => JSON.stringify({
 		timestamp,
-		payload: { rate_limits: { primary: { used_percent: usedPercent, window_minutes: 10080 } } }
+		payload: { rate_limits: { primary: { used_percent: usedPercent, window_minutes: 10080, resets_at: reset?.toISOString() } } }
 	})).join("\n"));
 	const writtenAt = new Date(observations[observations.length - 1][1]);
 	await fs.utimes(file, writtenAt, writtenAt);
@@ -565,6 +565,23 @@ test("Codex rollout scan is not cut short by a resumed session's day-old sample"
 		assert.deepEqual(reading.history.map((sample) => sample.usedPercent), [15, 18, 29]);
 	});
 });
+
+for (const live of [true, false]) {
+	test(`Codex scan keeps other sessions after a reset reported by the ${live ? "API alone" : "rollout"}`, async () => {
+		await withCodexDirectory(async (directory) => {
+			const reset = later(NOW, 163 * 3600);
+			await writeSession(directory, 14, [[2, "2026-08-09T14:00:00Z"], [40, NOW.toISOString(), live ? undefined : reset]]);
+			await writeSession(directory, 20, [[5, "2026-08-09T20:00:00Z"], [20, "2026-08-09T21:00:00Z"]]);
+
+			const authPath = live ? await writeAuth(directory, reset) : path.join(directory, "absent-auth.json");
+			const fetchImpl = stubFetch(200, usageBody({
+				primary: { used_percent: 40, limit_window_seconds: 604800, reset_at: reset.getTime() / 1000 }
+			}));
+			const reading = await readCodexUsage(directory, { now: NOW, authPath, fetchImpl });
+			assert.equal(projectExhaustion(reading, NOW)?.percentPerHour, 8.75);
+		});
+	});
+}
 
 test("Codex rollout tails are not re-read while every session is idle", async (t) => {
 	await withCodexDirectory(async (directory) => {

@@ -167,7 +167,13 @@ async function readRolloutObservations(sessionsDir: string): Promise<Observation
  * leaving the current window with too few samples to estimate a burn rate from.
  */
 function currentWindowSpan(observations: Observation[]): number {
-	const samples = currentWindowSamples(observations.map(({ at, usedPercent }) => ({ at, usedPercent })));
+	const latest = observations.reduce((a, b) => a.at > b.at ? a : b);
+	// Without a rollout boundary the endpoint alone may reveal a reset. Keep scanning within
+	// the file and time limits so the cached observations cover that window too.
+	if (latest.resetsAt === undefined) {
+		return 0;
+	}
+	const samples = currentWindowSamples(historyFor(latest, observations));
 	if (samples.length < 2) {
 		return 0;
 	}
