@@ -1,166 +1,131 @@
-# Stream Deck plugin
+# Stream Deck 플러그인 Dev Toolkit
 
-A personal Stream Deck plugin bundling the keys I use while working with terminal AI agents. Almost
-everything is read from local files or native local commands; the single exception is the Codex usage
-endpoint below, called with your own local credentials.
+터미널에서 AI 에이전트와 작업할 때 자주 쓰는 기능을 모은 개인용 플러그인입니다. Codex 사용량을 조회할 때만 로컬 인증 정보로 외부 서비스에 요청을 보냅니다. 나머지 데이터는 컴퓨터에 저장된 파일이나 로컬 명령으로 읽습니다.
 
-| Action | What the key does |
+| 액션 | 키에 표시하는 정보 |
 | --- | --- |
-| **Weekly Limit** | Shows how much of the weekly rate-limit allowance Claude Code or Codex CLI has consumed |
-| **System Monitor** | Shows local Windows CPU, RAM, disk, network, NVIDIA GPU, memory, and power metrics |
-| **HC Agent Status** | Shows running and input-waiting HC agents |
-| **Break Timer** | Counts down a work interval and shows when to take a break, without interrupting work |
+| **Weekly Limit** | Claude Code 또는 Codex CLI의 주간 한도 중 사용한 비율 |
+| **System Monitor** | Windows의 CPU, RAM, 디스크, 네트워크와 NVIDIA GPU의 사용률, 메모리, 소비 전력 |
+| **HC Agent Status** | 작업 중이거나 입력을 기다리는 HC 에이전트 수 |
+| **Break Timer** | 남은 작업 시간과 휴식 안내 |
 
-## System Monitor (Windows)
+## Windows에서 System Monitor 사용하기
 
-The **System Monitor** action is Windows-only and hidden on macOS. Choose CPU, GPU, RAM, disk, network,
-GPU memory, or GPU power in the action's Property Inspector. GPU metrics use the selected NVIDIA GPU
-index. Each key shows the metric name, the reading, and a gauge of how full that metric is; a missing
-reading shows `--` with no gauge fill, so it is never mistaken for a low value. The CPU temperature
-(shown on the CPU key) and the GPU package temperature are displayed as a value and also tint the
-background.
+**System Monitor**는 Windows 전용이며 macOS에서는 보이지 않습니다. Property Inspector의 **Metric**에서 CPU 사용률, GPU 사용률, RAM 사용량, 디스크 사용량, 네트워크 전송 속도, GPU 메모리, GPU 소비 전력 중 하나를 선택하세요. **GPU index**로 NVIDIA GPU를 지정하고 **Drive**로 특정 드라이브나 전체 고정 드라이브(`All fixed drives`)를 선택할 수 있습니다.
 
-On Stream Deck+ the action also runs on a dial: rotating changes the metric, and pushing the dial or
-tapping the touch strip forces an immediate reading. The CPU key uses the true package sensor
-when LibreHardwareMonitor or OpenHardwareMonitor is running, and otherwise falls back to the ACPI
-thermal zone, which reflects chassis heat rather than the package. CPU utilization, RAM, disk, and network come from local Windows CIM
-performance classes without an API. NVIDIA metrics come from:
+키에는 항목 이름과 측정값, 게이지가 표시됩니다. 카운터가 없거나 측정값이 유효하지 않으면 `--`로 표시하고 게이지를 비워 둡니다. **Refresh**에서 갱신 주기를 10초에서 120초 사이로 선택할 수 있습니다. 기본값은 15초이며 절전 모드에서 깨어나면 다시 측정합니다. 키를 눌러도 갱신되지는 않습니다.
+
+Stream Deck+에서는 다이얼을 돌려 항목을 바꿀 수 있습니다. 다이얼을 누르거나 터치 스트립을 탭하면 즉시 다시 측정합니다.
+
+CPU 사용률, RAM, 디스크, 네트워크 정보는 PowerShell로 Windows의 로컬 CIM 클래스에서 읽습니다. NVIDIA GPU 정보는 드라이버에 포함된 다음 명령으로 조회합니다. Stream Deck의 `PATH`에서 `nvidia-smi.exe`를 찾을 수 없으면 GPU 측정값은 `--`로 표시됩니다.
 
 ```text
 nvidia-smi.exe --query-gpu=index,utilization.gpu,temperature.gpu,memory.used,memory.total,power.draw --format=csv,noheader,nounits
 ```
 
-The NVIDIA driver must provide `nvidia-smi.exe` on PATH. The key refreshes every fifteen seconds and
-refreshes again after system wake. Missing counters, an unavailable `nvidia-smi.exe`, and invalid
-readings show `--`; they are never displayed as zero. Available temperatures tint the background green
-below 60 C, amber from 60 through 79.9 C, and red at 80 C or higher.
+두 명령의 제한 시간은 각각 30초입니다. 한쪽이 응답하지 않아도 다른 쪽에서 읽은 값은 표시합니다.
 
-## Weekly Limit — where the numbers come from
+CPU와 GPU 사용률 키에는 온도도 표시됩니다. 배경은 60°C 미만이면 녹색, 60°C 이상 80°C 미만이면 주황색, 80°C 이상이면 빨간색입니다. CPU 온도는 실행 중인 LibreHardwareMonitor나 OpenHardwareMonitor에서 패키지 온도 또는 코어 평균 온도를 읽습니다. 둘 다 얻지 못하면 ACPI 열 영역의 온도를 사용합니다. 이 값은 컴퓨터 내부의 전반적인 열 상태를 나타내므로 CPU 패키지 온도와 다를 수 있습니다.
 
-| Source | Origin | Freshness |
+## Weekly Limit의 사용량 출처
+
+| 도구 | 사용량을 읽는 곳 | 측정 시점 |
 | --- | --- | --- |
-| Codex CLI | `GET https://chatgpt.com/backend-api/wham/usage` (the request the Codex CLI itself polls), authorised with `~/.codex/auth.json`; falls back to `~/.codex/sessions/**/rollout-*.jsonl` → last `token_count` event's `rate_limits` window whose `window_minutes` is closest to 10080 (7 days) | Live, or as of the last Codex turn when the endpoint is unavailable |
-| Claude Code | `~/.claude/ai-usage/claude.json`, or the same file under the key's **Claude directory** (+ `claude-history.jsonl`), written by `scripts/statusline-usage-snapshot.sh` | As of the last status-line render |
+| Codex CLI | `~/.codex/auth.json`으로 인증해 `GET https://chatgpt.com/backend-api/wham/usage` 호출 | 마지막으로 조회에 성공한 시점. 조회할 수 없으면 로컬 세션에 남은 마지막 유효 기록 |
+| Claude Code | `scripts/statusline-usage-snapshot.sh`가 저장한 `~/.claude/ai-usage/claude.json` 또는 **Claude directory** 아래의 같은 파일. 기본 설정에서는 Herdr 기록도 확인 | 상태 줄에 유효한 주간 사용률이 마지막으로 전달된 시점 |
 
-The Codex key therefore keeps refreshing even while you are not running Codex; the rollout files are
-still read, because they carry the observation history the burn-rate estimate needs. The access token in
-`auth.json` expires after about ten days — once it has, the plugin skips the request entirely and shows
-the rollout-only reading until running `codex` once makes the CLI renew it.
+Codex를 실행하지 않을 때도 키는 사용량을 조회합니다. 여러 키가 응답을 공유하며 요청 간격은 최소 1분입니다. 같은 응답을 다시 표시해도 측정 시각은 바뀌지 않습니다. 요청이 실패하면 재시도 간격이 최대 15분까지 늘어납니다.
 
-Behind a corporate or campus proxy the request still gets through: it goes out via undici's
-`EnvHttpProxyAgent`, which honours `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY`. Node's own `fetch`
-ignores those variables unless the process is launched with `NODE_USE_ENV_PROXY=1`, which Stream Deck
-does not do, so without the agent every request would simply time out into the rollout fallback.
+액세스 토큰은 보통 열흘 정도 유효합니다. 만료되면 요청을 건너뛰고 로컬 기록을 사용합니다. `codex`를 실행해 CLI가 인증 정보를 갱신하면 다시 조회할 수 있습니다. 회사나 학교에서 프록시를 쓴다면 Stream Deck 프로세스에 `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`를 설정하세요. 플러그인은 undici의 `EnvHttpProxyAgent`로 이 설정을 읽으므로 `NODE_USE_ENV_PROXY=1`을 따로 지정할 필요가 없습니다.
 
-Claude Code does not persist rate-limit percentages anywhere. It pushes them to the status line on
-stdin and nowhere else, so `scripts/statusline-usage-snapshot.sh` wraps the status line: it tees the
-payload into a JSON snapshot and then forwards it untouched to the real status line command
-(claude-hud). Without that wrapper the Claude key shows `no data`.
+로컬 기록은 `~/.codex/sessions/**/rollout-*.jsonl`의 `token_count` 이벤트에서 `rate_limits`를 읽습니다. API와 로컬 기록 모두 하루 이상인 한도 중 7일(10,080분)에 가장 가까운 기간을 선택합니다. API가 응답해도 소진 시점을 예측하려고 로컬 기록을 읽습니다. API에 초기화 시각이 없으면 측정 당시의 로컬 기록에서 보충합니다.
 
-### Claude Code with `CLAUDE_CONFIG_DIR`
+Claude Code는 상태 줄 명령의 표준 입력으로 사용률을 보냅니다. 래퍼 스크립트는 주간 사용률이 0~100 사이의 숫자일 때만 파일을 갱신하고 원래 입력은 그대로 claude-hud에 전달합니다. 유효한 기록이 하나도 없으면 키에 `no data`가 표시됩니다.
 
-The wrapper writes to `$CLAUDE_CONFIG_DIR/ai-usage`, or `~/.claude/ai-usage` when the variable is not
-set. The Stream Deck app usually cannot see a variable set in a shell, so tell the key instead: set its
-**Claude directory** to the same value as `CLAUDE_CONFIG_DIR`, without the `ai-usage` part. Use an
-absolute path or one starting with `~`. On Windows write it as `C:\Users\me\.claude-work`, not the Git
-Bash form `/c/Users/me/.claude-work`.
+### Claude Code 계정별로 `CLAUDE_CONFIG_DIR` 설정하기
 
-A blank setting reads `~/.claude/ai-usage` and Herdr's own Claude capture, whichever is newer. A key with
-a directory reads only that directory: Herdr's capture does not say which account it belongs to. If you
-run two accounts, set the directory on both keys, `~/.claude` for the default account, so neither key can
-show the other account's value.
+래퍼는 `$CLAUDE_CONFIG_DIR/ai-usage`에 파일을 저장합니다. 변수를 설정하지 않으면 `~/.claude/ai-usage`를 씁니다. Stream Deck 앱에는 셸 환경 변수가 전달되지 않을 수 있으므로 키의 **Claude directory**에 `CLAUDE_CONFIG_DIR`과 같은 경로를 입력하세요. 끝에 `ai-usage`를 붙이지 마세요.
 
-A reading older than six hours is marked stale — amber dot, amber caption, dimmed number — because it
-means the tool itself has not run recently, not that usage is at zero. The caption wording keeps the
-two durations apart: `in 3d 12h` counts down to the weekly reset, `4d 14h ago` is the age of the
-reading. Past the alert threshold the number turns red while the label keeps the source's brand colour.
+절대 경로나 `~`로 시작하는 경로를 쓸 수 있습니다. Windows에서는 Git Bash 형식인 `/c/Users/me/.claude-work` 대신 `C:\Users\me\.claude-work`를 입력하세요.
 
-## Burn rate
+경로를 비워 두면 기본 폴더의 기록과 Herdr가 저장한 기록 중 더 최근 값을 표시합니다. Herdr 파일은 기본적으로 `~/.config/herdr-app/data/account-usage-claude.json`에 있으며 `HERDR_APP_HOME`을 설정하면 그 아래의 `data/account-usage-claude.json`을 읽습니다.
 
-When the recent rate of consumption would exhaust the allowance *before* the window resets, the caption
-switches to that estimate in red — `out in 4h 20m` — because that is the case worth acting on. Otherwise
-it stays on the reset countdown.
+Herdr 기록에는 계정 정보가 없어 경로를 직접 지정한 키는 해당 폴더만 읽습니다. 계정 두 개를 쓴다면 두 키 모두 경로를 지정하세요. 기본 계정에는 `~/.claude`를 입력하면 됩니다.
 
-The estimate uses only samples since the last reset: a percentage that drops means the window rolled
-over, and averaging across that boundary would understate the current rate. It is withheld unless the
-samples span at least 10 minutes and rise by at least 0.5 points, so a flat or very short series
-produces no projection rather than a wild one.
+## 주간 한도 소진 시점 예측
 
-Codex needs no extra plumbing — a rollout records `rate_limits` on every turn, so the series is already
-there; the live endpoint supplies the current percentage the series is projected forward from. Claude Code has only the transient status-line payload, so the wrapper appends one line to
-`claude-history.jsonl` per *change* in the percentage (the status line renders far more often than the
-number moves), trimming the file at 500 lines.
+키 아래의 `in 3d 12h`는 한도가 초기화되기까지 남은 시간입니다. 현재 속도로 초기화 전에 한도를 다 쓸 것으로 예상될 때만 빨간색으로 `out in 4h 20m`처럼 소진까지 남은 시간을 표시합니다.
 
-## Setup
+측정한 지 6시간이 넘었거나 기록에 적힌 초기화 시각이 지나면 숫자가 흐려지고 주황색 점이 나타납니다. 아래에는 `4d 14h ago`처럼 측정 후 지난 시간을 주황색으로 표시합니다.
+
+예측에는 현재 한도 기간의 기록만 씁니다. 기록에 남은 초기화 시각과 사용률이 떨어진 지점을 기준으로 이전 기간을 제외합니다. 측정 간격이 총 10분 이상이고 사용률이 0.5%포인트 이상 올라야 예측합니다.
+
+- **Codex CLI**는 별도 설정 없이 최근 세션 파일 최대 12개의 끝부분에서 기록을 읽습니다. 최대 12시간 전까지의 기록으로 소비 속도를 구하고 API에서 현재 사용률을 얻으면 그 값부터 계산합니다.
+- **Claude Code** 래퍼는 사용률이 바뀔 때마다 `claude-history.jsonl`에 한 줄을 추가합니다. 500줄을 넘으면 최근 300줄만 남깁니다. 초기화 시각을 알 수 없어도 최신 측정값보다 7일 이상 오래된 기록은 제외합니다.
+
+## 설치
+
+Stream Deck 7.1 이상과 Windows 10 이상 또는 macOS 12 이상이 필요합니다. 빌드에는 CI와 같은 Node.js 24와 npm을 권장합니다. 저장소 루트에서 다음 명령을 실행하세요.
 
 ```bash
-npm install
+npm ci
 npm run build
-streamdeck link com.kadragon.aiusage.sdPlugin
+npx streamdeck link com.kadragon.aiusage.sdPlugin
 ```
 
-Then point Claude Code's status line at the wrapper in `~/.claude/settings.json`:
+Claude Code의 사용량을 직접 기록하려면 Bash와 `jq`를 준비하고 `~/.claude/settings.json`에 다음 항목을 추가하세요. 설정 폴더를 바꿨다면 해당 폴더의 `settings.json`을 수정하세요. 예시는 Windows Git Bash 기준이므로 스크립트 경로를 실제 위치에 맞게 바꾸세요.
 
 ```json
-"statusLine": {
-  "type": "command",
-  "command": "bash /c/dev/stream-deck-plugin/scripts/statusline-usage-snapshot.sh"
+{
+  "statusLine": {
+    "type": "command",
+    "command": "bash /c/dev/streamdeck-plugin/scripts/statusline-usage-snapshot.sh"
+  }
 }
 ```
 
-The wrapper currently hard-codes claude-hud as the downstream status line; edit its last line if you
-use a different one.
+래퍼는 기본적으로 설치된 claude-hud를 찾아 Node.js로 실행합니다. 다른 상태 줄을 쓴다면 스크립트 하단의 `plugin_dir=`부터 끝까지를 해당 명령에 `$input`을 표준 입력으로 전달하도록 바꾸세요. claude-hud가 없어도 사용량 파일은 저장됩니다.
 
-## Development
+## 개발
 
 ```bash
-npm run watch   # rebuilds and restarts the plugin in Stream Deck
+npm run watch          # 변경할 때마다 다시 빌드하고 Stream Deck에서 플러그인 재시작
+npm test               # 테스트 실행
+npm run check          # 타입 검사, 프로젝트 원칙 검사, 빌드
+npm run check:package  # 빌드한 패키지 검증
 ```
 
-`streamdeck validate` needs network access to Elgato's servers and will fail behind a blocking proxy;
-it is not required to run the plugin locally.
+패키지 검사에 포함된 `streamdeck validate`는 Elgato 서버에 접속합니다. 프록시가 접속을 차단하면 검증에 실패할 수 있습니다. 로컬에서 플러그인을 실행할 때는 이 검사를 생략해도 됩니다.
 
-## Key configuration
+## Weekly Limit 키 설정
 
-Each key's Property Inspector exposes:
+각 키의 Property Inspector에서 다음 항목을 설정합니다.
 
-- **Source** — Claude Code or Codex CLI
-- **Claude directory** — the `CLAUDE_CONFIG_DIR` of the account to show; blank reads `~/.claude` (Claude Code only)
-- **Refresh** — how often the local files are re-read (15–600s, default 60s)
-- **Alert at** — percentage at which the number turns red (50–100%, default 90%)
-- **Usage page** — the URL a press opens; blank falls back to the default for the source
+- **Source** — Claude Code 또는 Codex CLI
+- **Claude directory** — Claude Code 계정의 설정 폴더. 비우면 기본 폴더와 Herdr 기록을 함께 확인
+- **Refresh** — 갱신 주기(15~600초, 기본 60초)
+- **Alert at** — 숫자가 빨간색으로 바뀌는 사용률(50~100%, 기본 90%). 도구 이름은 브랜드 색상 유지
+- **Usage page** — 키를 누르면 기본 브라우저에서 열리는 주소. 비우면 아래 기본 주소 사용
 
-Pressing a key opens the usage page in the default browser. Keys refresh on their own interval, so a
-press does not re-read. Defaults:
-
-| Source | Usage page |
+| 도구 | 기본 사용량 페이지 |
 | --- | --- |
 | Claude Code | `https://claude.ai/settings/usage` |
 | Codex CLI | `https://chatgpt.com/?openaicom_referred=true#settings/Usage` |
 
-Keys also refresh automatically when the machine wakes from sleep (`onSystemDidWakeUp`), since nothing
-is read while it is asleep.
+키를 누르면 페이지만 열립니다. 사용량은 각 키의 갱신 주기에 맞춰 다시 읽고, 컴퓨터가 절전 모드에서 깨어날 때도 갱신합니다(`onSystemDidWakeUp`).
 
-## HC Agent Status
+## HC Agent Status로 에이전트 상태 확인하기
 
-Add **HC Agent Status** twice to show both counts. In each key's Property Inspector, set **Show**
-to **Running** or **Waiting**. Existing keys default to Running. Running counts live HC sessions
-reporting `working`; Waiting counts live `blocked`, `idle`, and `done` sessions. Press either key to
-focus a matching session in the running Herdr app. Repeated presses cycle through that key's sessions;
-quick presses queue, each advancing one session.
-The keys refresh every five seconds while visible,
-on wake and when pressed. A failed read displays `--`.
+두 상태를 함께 보려면 **HC Agent Status**를 두 키에 추가하고 Property Inspector의 **Show**를 각각 **Running**과 **Waiting**으로 설정하세요. 기본값은 **Running**입니다. 활성 HC 세션 중 `working`은 **Running**에, `blocked`, `idle`, `done`은 **Waiting**에 집계됩니다.
 
-Install Herdr Core and make `hc` available on the Stream Deck process's PATH. Terminal focus also
-requires `herdr-app` on PATH. On Windows, the standard per-user installations of both commands work.
-Run `hc ls --json` to verify the local CLI and see the terminal list the key reads.
+키를 누르면 실행 중인 Herdr 앱에서 해당 상태의 세션으로 이동합니다. 반복해서 누르면 세션을 순서대로 돌아봅니다. 빠르게 여러 번 눌러도 한 번에 한 세션씩 차례로 이동합니다. 키가 보이는 동안 5초마다 갱신하며 키를 누르거나 절전 모드에서 깨어날 때도 갱신합니다. 읽기에 실패하면 `--`가 표시됩니다.
 
-## Break Timer
+Herdr Core를 설치하고 Stream Deck의 `PATH`에서 `hc`를 찾을 수 있게 하세요. 세션으로 이동하려면 `herdr-app`도 필요합니다. Windows에서는 두 명령 모두 사용자별 기본 설치 경로도 지원합니다. `hc ls --json`을 실행하면 CLI가 작동하는지 확인하고 키가 읽는 터미널 목록을 볼 수 있습니다.
 
-The **Break Timer** action counts down a work interval (1–180 whole minutes, default 25, set in the
-Property Inspector). Press the key to start, press again to pause, and again to resume. When the time is
-up the key turns green and shows `Take a break`; it does not blink, alert, lock the screen, or block
-input, and the next interval starts only when you press the key. The countdown is anchored to an
-absolute end time, so after the machine wakes from sleep the key shows the true remaining time — or the
-break, if the end passed while asleep. Timer state is held in memory only: restarting the plugin or
-changing the interval returns the key to `READY`. Nothing about keystrokes or app usage is recorded.
+## Break Timer로 휴식 시간 알리기
+
+Property Inspector의 **Interval (min)**에서 작업 시간을 1~180분 사이의 정수로 지정하세요. 기본값은 25분입니다. 키를 누르면 시작하고 다시 누르면 일시 정지하며 한 번 더 누르면 이어서 진행합니다.
+
+시간이 다 되면 키가 녹색으로 바뀌고 `Take a break`가 표시됩니다. 키가 깜박이거나 별도 알림이 뜨지 않으며 화면을 잠그거나 입력을 막지도 않습니다. 다음 작업은 키를 눌러야 시작합니다.
+
+종료 시각을 기준으로 계산하므로 절전 모드에서 깨어나면 실제 남은 시간이 표시됩니다. 그사이 종료 시각이 지났다면 바로 휴식 안내가 나타납니다. 타이머 상태는 메모리에만 보관하며 플러그인을 재시작하거나 작업 시간을 바꾸면 `READY`로 돌아갑니다. 키 입력이나 앱 사용 기록은 저장하지 않습니다.
