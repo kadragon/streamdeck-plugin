@@ -71,12 +71,7 @@ export async function readClaudeUsage(
 	}
 	// The wrapper history still drives the burn-rate estimate when Herdr holds the newer reading, but a
 	// stale wrapper can hold samples from an earlier window that the monotonic reset heuristic cannot see.
-	const history = await readHistory(path.join(snapshotDir, HISTORY_FILE));
-	const windowStart = latest.resetsAt === undefined ? undefined : latest.resetsAt.getTime() - WEEK_MS;
-	return {
-		...latest,
-		history: windowStart === undefined ? history : history.filter((sample) => sample.at.getTime() >= windowStart)
-	};
+	return { ...latest, history: await readHistory(path.join(snapshotDir, HISTORY_FILE), latest) };
 }
 
 async function readHerdrSnapshot(snapshotPath: string): Promise<Omit<UsageReading, "history"> | undefined> {
@@ -145,7 +140,7 @@ function parseWrapperObservation(json: string): Omit<UsageReading, "history"> | 
 /**
  * Reads earlier observations, oldest first. A missing or unreadable history simply means no estimate.
  */
-async function readHistory(historyPath: string): Promise<UsageSample[]> {
+async function readHistory(historyPath: string, latest: Omit<UsageReading, "history">): Promise<UsageSample[]> {
 	let raw: string;
 	try {
 		raw = await fs.readFile(historyPath, "utf8");
@@ -153,11 +148,18 @@ async function readHistory(historyPath: string): Promise<UsageSample[]> {
 		return [];
 	}
 
-	return raw
-		.split("\n")
-		.slice(-MAX_HISTORY_LINES)
-		.flatMap((line) => {
-			const observation = parseWrapperObservation(line);
-			return observation === undefined ? [] : [{ at: observation.observedAt, usedPercent: observation.usedPercent }];
-		});
+	let start = latest.resetsAt === undefined ? -Infinity : latest.resetsAt.getTime() - WEEK_MS;
+	const samples: UsageSample[] = [];
+	for (const line of raw.split("\n").slice(-MAX_HISTORY_LINES)) {
+		const observation = parseWrapperObservation(line);
+		if (observation === undefined) {
+			continue;
+		}
+		// An earlier snapshot may be the only one that reports a reset between readings.
+		if (observation.resetsAt !== undefined && observation.resetsAt <= latest.observedAt) {
+			start = Math.max(start, observation.resetsAt.getTime());
+		}
+		samples.push({ at: observation.observedAt, usedPercent: observation.usedPercent });
+	}
+	return samples.filter(({ at }) => at.getTime() >= start);
 }
