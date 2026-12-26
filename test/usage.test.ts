@@ -85,6 +85,28 @@ test("Claude reader uses the newest valid weekly snapshot from Herdr or the wrap
 	}
 });
 
+test("Claude history excludes week-old samples without a reset", async () => {
+	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "streamdeck-claude-"));
+	try {
+		const record = (updated_at: string, used_percentage: number) =>
+			JSON.stringify({ updated_at, seven_day: { used_percentage } });
+		const history = path.join(directory, "claude-history.jsonl");
+		const latest = record("2026-12-26T12:00:00Z", 60);
+		await fs.writeFile(path.join(directory, "claude.json"), latest);
+		const old = [record("2026-12-18T12:00:00Z", 10), record("2026-12-19T12:00:00Z", 20)];
+		await fs.writeFile(history, [...old, latest].join("\n"));
+
+		const reading = await readClaudeUsage(directory);
+		assert.equal(reading.usedPercent, 60);
+		assert.equal(projectExhaustion(reading, reading.observedAt), undefined);
+
+		await fs.writeFile(history, [...old, record("2026-12-26T11:00:00Z", 55), latest].join("\n"));
+		assert.equal(projectExhaustion(await readClaudeUsage(directory), reading.observedAt)?.percentPerHour, 5);
+	} finally {
+		await fs.rm(directory, { recursive: true, force: true });
+	}
+});
+
 test("Claude history respects an elapsed reset when the latest snapshot omits it", async () => {
 	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "streamdeck-claude-"));
 	try {
