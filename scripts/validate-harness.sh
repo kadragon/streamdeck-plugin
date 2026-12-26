@@ -25,7 +25,7 @@ echo "--- Required Files ---"
 for file in AGENTS.md CLAUDE.md \
   docs/architecture.md docs/conventions.md docs/workflows.md \
   docs/delegation.md docs/eval-criteria.md docs/runbook.md docs/harness-log.md \
-  scripts/check-principles.mjs tools/sweep.sh .github/workflows/quality.yml; do
+  scripts/check-principles.mjs tools/sweep.sh .github/workflows/ci.yml; do
   if [[ -f "$file" ]]; then
     pass "$file exists"
   else
