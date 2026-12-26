@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { currentWindowSamples } from "./burn-rate";
-import { fetchCodexUsage, type CodexApiUsage, type CodexUsageOptions } from "./codex-api";
+import { fetchCodexUsage, type CodexApiUsage as Observation, type CodexUsageOptions } from "./codex-api";
 import { pickWeeklyWindow } from "./codex-window";
 import { NoUsageDataError, isUsagePercent, parseResetTimestamp, parseUsageTimestamp, type UsageReading, type UsageSample } from "./types";
 
@@ -27,13 +27,6 @@ type CodexRateLimitWindow = {
 	used_percent?: number;
 	window_minutes?: number;
 	resets_at?: number;
-};
-
-/**
- * A single `rate_limits` observation pulled out of a rollout.
- */
-type Observation = CodexApiUsage & {
-	at: Date;
 };
 
 /** A rollout file and the state it was in when listed. */
@@ -68,22 +61,22 @@ export async function readCodexUsage(
 		rolloutError = err;
 	}
 
-	const { now } = options;
 	const api = await fetchCodexUsage(options);
 
-	const rollout = observations.at(-1);
 	if (api !== undefined) {
-		// Only borrow the rollout countdown while it still describes an active window.
-		const rolloutReset = rollout?.resetsAt !== undefined && rollout.resetsAt > now ? rollout.resetsAt : undefined;
-		const resetsAt = api.resetsAt ?? rolloutReset;
+		// Rollouts may have advanced while the API answer was cached.
+		const earlier = observations.filter(({ at }) => at <= api.at);
+		const rolloutReset = earlier.at(-1)?.resetsAt;
+		const resetsAt = api.resetsAt ?? (rolloutReset !== undefined && rolloutReset > api.at ? rolloutReset : undefined);
 		return {
 			usedPercent: api.usedPercent,
 			resetsAt,
-			observedAt: now,
-			history: historyFor({ ...api, resetsAt, at: now }, observations)
+			observedAt: api.at,
+			history: historyFor({ ...api, resetsAt }, earlier)
 		};
 	}
 
+	const rollout = observations.at(-1);
 	if (rollout === undefined) {
 		throw rolloutError;
 	}

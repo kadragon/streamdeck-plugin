@@ -43,9 +43,10 @@ type CodexAuth = {
 };
 
 /**
- * What the usage endpoint contributes to a reading; the observation time comes from the caller.
+ * What the usage endpoint contributes to a reading; cached and shared answers keep the initiating caller's time.
  */
 export type CodexApiUsage = {
+	at: Date;
 	windowSeconds: number;
 	usedPercent: number;
 	resetsAt?: Date;
@@ -311,6 +312,7 @@ async function requestCodexUsage(options: CodexUsageOptions): Promise<{ value?: 
 
 	return {
 		value: {
+			at: options.now,
 			usedPercent: weekly.used_percent,
 			windowSeconds: weekly.limit_window_seconds ?? 0,
 			resetsAt: parseResetTimestamp(weekly.reset_at)
