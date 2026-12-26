@@ -9,7 +9,7 @@
 | SDK | `@elgato/streamdeck` |
 | Build | Rollup with TypeScript, Node resolution, CommonJS, and Terser |
 | Packaging | Stream Deck `.sdPlugin` manifest and generated `bin/plugin.js` |
-| CI | GitHub Actions (`.github/workflows/quality.yml`) |
+| CI | GitHub Actions (`.github/workflows/ci.yml`) |
 
 ## Source Layout
 

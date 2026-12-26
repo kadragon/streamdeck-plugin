@@ -6,7 +6,7 @@ The repository already has a GitHub Actions workflow, but its CI contract is imp
 
 ## Solution
 
-Keep GitHub Actions as the CI platform and extend `.github/workflows/quality.yml` into the repository's PR/main quality gate.
+Keep GitHub Actions as the CI platform and extend `.github/workflows/ci.yml` into the repository's PR/main quality gate.
 
 The workflow will:
 
