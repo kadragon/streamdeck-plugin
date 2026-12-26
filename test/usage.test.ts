@@ -306,6 +306,51 @@ test("Codex API reading drops rollout samples older than the lookback window", a
 	});
 });
 
+for (const live of [true, false]) {
+	const source = live ? "API" : "rollout";
+
+	test(`Codex ${source} excludes pre-reset samples even when the percentage rises`, async () => {
+		await withCodexDirectory(async (directory) => {
+			const start = later(NOW, -600);
+			const reset = later(start, 604800);
+			await writeSession(directory, 22, [[2, later(start, -600).toISOString()]]);
+			const authPath = live ? await writeAuth(directory, reset) : path.join(directory, "absent-auth.json");
+			const fetchImpl = stubFetch(200, usageBody({
+				primary: { used_percent: 3, limit_window_seconds: 604800, reset_at: reset.getTime() / 1000 }
+			}));
+			if (!live) {
+				await writeRollout(directory, 3, NOW.toISOString(), reset.toISOString());
+			}
+
+			const read = () => readCodexUsage(directory, { now: NOW, authPath, fetchImpl });
+			const reading = await read();
+			assert.equal(reading.usedPercent, 3);
+			assert.deepEqual(reading.resetsAt, reset);
+			assert.equal(projectExhaustion(reading, NOW), undefined);
+
+			await writeSession(directory, 23, [[1, start.toISOString()]]);
+			const current = await read();
+			assert.deepEqual(current.history, [{ at: start, usedPercent: 1 }]);
+			assert.equal(projectExhaustion(current, NOW)?.percentPerHour, 12);
+		});
+	});
+
+	test(`Codex ${source} respects an elapsed rollout reset when the next reset is missing`, async () => {
+		await withCodexDirectory(async (directory) => {
+			await writeRollout(directory, 2, later(NOW, -1200).toISOString(), later(NOW, -600).toISOString());
+			const authPath = live ? await writeAuth(directory, later(NOW, 3600)) : path.join(directory, "absent-auth.json");
+			const fetchImpl = stubFetch(200, usageBody({ primary: { used_percent: 3, limit_window_seconds: 604800 } }));
+			if (!live) {
+				await writeSession(directory, 23, [[3, NOW.toISOString()]]);
+			}
+
+			const reading = await readCodexUsage(directory, { now: NOW, authPath, fetchImpl });
+			assert.equal(reading.resetsAt, undefined);
+			assert.deepEqual(reading.history, []);
+		});
+	});
+}
+
 test("Codex API is re-polled at most once a minute", async () => {
 	await withCodexDirectory(async (directory) => {
 		const authPath = await writeAuth(directory, new Date("2026-08-20T00:00:00.000Z"));

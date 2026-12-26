@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { currentWindowSamples } from "./burn-rate";
-import { fetchCodexUsage, type CodexUsageOptions } from "./codex-api";
+import { fetchCodexUsage, type CodexApiUsage, type CodexUsageOptions } from "./codex-api";
 import { pickWeeklyWindow } from "./codex-window";
 import { NoUsageDataError, isUsagePercent, parseResetTimestamp, parseUsageTimestamp, type UsageReading, type UsageSample } from "./types";
 
@@ -32,9 +32,7 @@ type CodexRateLimitWindow = {
 /**
  * A single `rate_limits` observation pulled out of a rollout.
  */
-type Observation = {
-	usedPercent: number;
-	resetsAt?: Date;
+type Observation = CodexApiUsage & {
 	at: Date;
 };
 
@@ -45,8 +43,8 @@ type RolloutFile = {
 	mtimeMs: number;
 };
 
-/** The last rollout reading, kept so an untouched rollout set does not have to be re-read. */
-let cached: { fingerprint: string; reading: UsageReading } | undefined;
+/** The sorted observations, kept so an untouched rollout set does not have to be re-read. */
+let cached: { fingerprint: string; observations: Observation[] } | undefined;
 
 /**
  * Reads the weekly rate-limit percentage Codex reports, preferring the live usage endpoint.
@@ -62,10 +60,10 @@ export async function readCodexUsage(
 	sessionsDir = path.join(os.homedir(), ".codex", "sessions"),
 	options: CodexUsageOptions
 ): Promise<UsageReading> {
-	let rollout: UsageReading | undefined;
+	let observations: Observation[] = [];
 	let rolloutError: unknown;
 	try {
-		rollout = await readRolloutUsage(sessionsDir);
+		observations = await readRolloutObservations(sessionsDir);
 	} catch (err) {
 		rolloutError = err;
 	}
@@ -73,41 +71,58 @@ export async function readCodexUsage(
 	const { now } = options;
 	const api = await fetchCodexUsage(options);
 
+	const rollout = observations.at(-1);
 	if (api !== undefined) {
-		// Every rollout observation is older than the endpoint's answer, so all of them — the latest
-		// included — become history behind it. Old ones are dropped: the endpoint reading is always dated
-		// to now, so nothing else marks the reading stale, and a days-old sample paired with a live one
-		// would produce a confident burn rate across a reset the monotonic heuristic cannot see. No
-		// projection is the honest answer.
-		const history: UsageSample[] =
-			rollout === undefined
-				? []
-				: [...rollout.history, { at: rollout.observedAt, usedPercent: rollout.usedPercent }].filter(
-						(sample) => now.getTime() - sample.at.getTime() <= MAX_LOOKBACK_MS
-					);
-
-		// The reset time only feeds the countdown caption. The rollout's copy describes the same window, so
-		// it stands in when the endpoint omits one — but only while it is still ahead of now: after a week
-		// of idle Codex it has already passed, and the caption would count down to zero and stay there.
-		const rolloutReset = rollout?.resetsAt !== undefined && rollout.resetsAt.getTime() > now.getTime() ? rollout.resetsAt : undefined;
-
-		return { usedPercent: api.usedPercent, resetsAt: api.resetsAt ?? rolloutReset, observedAt: now, history };
+		// Only borrow the rollout countdown while it still describes an active window.
+		const rolloutReset = rollout?.resetsAt !== undefined && rollout.resetsAt > now ? rollout.resetsAt : undefined;
+		const resetsAt = api.resetsAt ?? rolloutReset;
+		return {
+			usedPercent: api.usedPercent,
+			resetsAt,
+			observedAt: now,
+			history: historyFor({ ...api, resetsAt, at: now }, observations)
+		};
 	}
 
 	if (rollout === undefined) {
 		throw rolloutError;
 	}
 
-	return rollout;
+	return {
+		usedPercent: rollout.usedPercent,
+		resetsAt: rollout.resetsAt,
+		observedAt: rollout.at,
+		history: historyFor(rollout, observations.slice(0, -1))
+	};
+}
+
+/** Usage after a reset can exceed the previous reading before the next observation arrives. */
+function historyFor(latest: Observation, earlier: Observation[]): UsageSample[] {
+	const end = latest.at.getTime();
+	let start = end - MAX_LOOKBACK_MS;
+	if (latest.resetsAt !== undefined) {
+		const windowStart = latest.resetsAt.getTime() - latest.windowSeconds * 1000;
+		if (windowStart <= end) {
+			start = Math.max(start, windowStart);
+		}
+	}
+
+	// A previous observation may be the only one that reports the reset.
+	for (const { resetsAt } of earlier) {
+		if (resetsAt !== undefined && resetsAt.getTime() <= end) {
+			start = Math.max(start, resetsAt.getTime());
+		}
+	}
+	return earlier.filter(({ at }) => at.getTime() >= start).map(({ at, usedPercent }) => ({ at, usedPercent }));
 }
 
 /**
- * Reads the most recent weekly rate-limit percentage Codex CLI recorded in `~/.codex/sessions`.
+ * Reads the recent rate-limit observations Codex CLI recorded in `~/.codex/sessions`.
  *
  * Codex writes a `token_count` event carrying `rate_limits` on every turn, so a rollout holds a whole
  * series of observations, not just the latest — enough to estimate a burn rate without extra plumbing.
  */
-async function readRolloutUsage(sessionsDir: string): Promise<UsageReading> {
+async function readRolloutObservations(sessionsDir: string): Promise<Observation[]> {
 	const files = await newestRollouts(sessionsDir);
 
 	// While Codex sits idle the scan never accumulates enough span to stop early, so without this it
@@ -116,7 +131,7 @@ async function readRolloutUsage(sessionsDir: string): Promise<UsageReading> {
 	// may read settle the question. All of them count: any session, not just the newest, can grow.
 	const fingerprint = files.map((file) => `${file.path}:${file.size}:${file.mtimeMs}`).join("\n");
 	if (cached?.fingerprint === fingerprint) {
-		return cached.reading;
+		return cached.observations;
 	}
 
 	let observations: Observation[] = [];
@@ -141,18 +156,8 @@ async function readRolloutUsage(sessionsDir: string): Promise<UsageReading> {
 	}
 
 	observations.sort((a, b) => a.at.getTime() - b.at.getTime());
-	const latest = observations[observations.length - 1];
-
-	const reading: UsageReading = {
-		usedPercent: latest.usedPercent,
-		resetsAt: latest.resetsAt,
-		observedAt: latest.at,
-		history: observations.slice(0, -1).map(({ at, usedPercent }) => ({ at, usedPercent }))
-	};
-
-	cached = { fingerprint, reading };
-
-	return reading;
+	cached = { fingerprint, observations };
+	return observations;
 }
 
 /**
@@ -285,6 +290,7 @@ function toObservation(line: string): Observation | undefined {
 
 	return {
 		usedPercent: weekly.used_percent,
+		windowSeconds: (weekly.window_minutes ?? 0) * 60,
 		resetsAt: parseResetTimestamp(weekly.resets_at),
 		at
 	};
