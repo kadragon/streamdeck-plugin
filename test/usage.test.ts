@@ -85,7 +85,7 @@ test("Claude reader uses the newest valid weekly snapshot from Herdr or the wrap
 	}
 });
 
-test("Claude wrapper keeps the last weekly observation when a payload omits the weekly window", async () => {
+test("Claude wrapper keeps the last weekly observation when the percentage is missing or invalid", async () => {
 	const home = await fs.mkdtemp(path.join(os.tmpdir(), "streamdeck-claude-wrapper-"));
 	try {
 		// A stand-in for claude-hud that records the stdin the wrapper forwards.
@@ -110,6 +110,14 @@ test("Claude wrapper keeps the last weekly observation when a payload omits the 
 		const both = await render({ five_hour: fiveHour, seven_day: { used_percentage: 40, resets_at: nowSeconds + 86400 } });
 		assert.equal(both.usedPercent, 40);
 		assert.deepEqual(await render({ five_hour: fiveHour }), both);
+
+		const history = path.join(home, ".claude", "ai-usage", "claude-history.jsonl");
+		const original = await fs.readFile(history, "utf8");
+		for (const used_percentage of [101, -1, "50"]) {
+			assert.deepEqual(await render({ seven_day: { used_percentage } }), both);
+		}
+		assert.equal(await fs.readFile(history, "utf8"), original);
+		assert.equal((await render({ seven_day: { used_percentage: 0 } })).usedPercent, 0);
 	} finally {
 		await fs.rm(home, { recursive: true, force: true });
 	}
