@@ -85,6 +85,32 @@ test("Claude reader uses the newest valid weekly snapshot from Herdr or the wrap
 	}
 });
 
+test("Claude history respects an elapsed reset when the latest snapshot omits it", async () => {
+	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "streamdeck-claude-"));
+	try {
+		const reset = "2026-12-01T11:50:00Z";
+		const before = { updated_at: "2026-12-01T11:40:00Z", seven_day: { used_percentage: 2, resets_at: reset } };
+		const latest = { updated_at: "2026-12-01T12:00:00Z", seven_day: { used_percentage: 3 } };
+		const history = path.join(directory, "claude-history.jsonl");
+		await fs.writeFile(path.join(directory, "claude.json"), JSON.stringify(latest));
+		await fs.writeFile(history, [before, latest].map((record) => JSON.stringify(record)).join("\n"));
+
+		const reading = await readClaudeUsage(directory);
+		assert.equal(projectExhaustion(reading, reading.observedAt), undefined);
+		assert.equal(reading.usedPercent, 3);
+		assert.equal(reading.resetsAt, undefined);
+
+		const boundary = { updated_at: reset, seven_day: { used_percentage: 2.5 } };
+		await fs.writeFile(history, [before, boundary, latest].map((record) => JSON.stringify(record)).join("\n"));
+		assert.deepEqual((await readClaudeUsage(directory)).history, [
+			{ at: new Date(reset), usedPercent: 2.5 },
+			{ at: reading.observedAt, usedPercent: 3 }
+		]);
+	} finally {
+		await fs.rm(directory, { recursive: true, force: true });
+	}
+});
+
 test("Claude wrapper keeps the last weekly observation when the percentage is missing or invalid", async () => {
 	const home = await fs.mkdtemp(path.join(os.tmpdir(), "streamdeck-claude-wrapper-"));
 	try {
