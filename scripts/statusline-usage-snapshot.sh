@@ -26,13 +26,12 @@ HISTORY_TRIM_TO=300
 
 input=$(cat)
 
-# Write the snapshot only when the weekly percentage, the one the plugin shows, is actually present.
-# Claude Code leaves rate_limits empty before the first model response of a session and may omit either
-# window on its own, and a write without the weekly window would erase a good reading.
+# Claude Code may omit either window. Only replace a good reading with a weekly percentage
+# the reader accepts (isUsagePercent in src/usage/types.ts).
 if command -v jq >/dev/null 2>&1; then
   mkdir -p "$SNAPSHOT_DIR"
   observation=$(printf '%s' "$input" | jq -c '
-    select(.rate_limits.seven_day.used_percentage != null)
+    select(.rate_limits.seven_day.used_percentage | type == "number" and . >= 0 and . <= 100)
     | { updated_at: (now | todateiso8601), five_hour: .rate_limits.five_hour, seven_day: .rate_limits.seven_day }
   ' 2>/dev/null)
 
