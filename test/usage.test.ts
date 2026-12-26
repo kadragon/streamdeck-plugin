@@ -583,6 +583,23 @@ for (const live of [true, false]) {
 	});
 }
 
+test("Codex rollout scan retries a failed read even when the files stay idle", async (t) => {
+	await withCodexDirectory(async (directory) => {
+		const read = () => readCodexUsage(directory, { now: NOW, authPath: path.join(directory, "absent-auth.json") });
+		await writeSession(directory, 8, [[10, "2026-08-09T08:30:00.000Z"]]);
+		await writeSession(directory, 9, [[95, "2026-08-09T09:00:00.000Z"]]);
+
+		// The newest rollout is scanned first and is temporarily unavailable.
+		const open = t.mock.method(fs, "open");
+		open.mock.mockImplementationOnce(async () => { throw new Error("file busy"); });
+		assert.equal((await read()).usedPercent, 10);
+		assert.equal((await read()).usedPercent, 95);
+		const opens = open.mock.callCount();
+		assert.equal((await read()).usedPercent, 95);
+		assert.equal(open.mock.callCount(), opens);
+	});
+});
+
 test("Codex rollout tails are not re-read while every session is idle", async (t) => {
 	await withCodexDirectory(async (directory) => {
 		const read = () => readCodexUsage(directory, { now: NOW, authPath: path.join(directory, "absent-auth.json") });

@@ -135,6 +135,7 @@ async function readRolloutObservations(sessionsDir: string): Promise<Observation
 	}
 
 	let observations: Observation[] = [];
+	let complete = true;
 
 	for (const file of files) {
 		// Files are scanned most recently written first, and none holds an observation newer than its
@@ -146,9 +147,16 @@ async function readRolloutObservations(sessionsDir: string): Promise<Observation
 			break;
 		}
 
+		const tail = await readRolloutTail(file.path);
+		if (tail === undefined) {
+			// A temporary read failure can clear without changing the file's size or mtime.
+			complete = false;
+			continue;
+		}
+
 		// Trimmed on every pass, not once at the end: a resumed session's day-old sample would otherwise
 		// stretch the collected span and stop the scan before the recent samples of other sessions.
-		observations = withinLookback([...observations, ...(await readRolloutTail(file.path))]);
+		observations = withinLookback([...observations, ...tail]);
 	}
 
 	if (observations.length === 0) {
@@ -156,7 +164,9 @@ async function readRolloutObservations(sessionsDir: string): Promise<Observation
 	}
 
 	observations.sort((a, b) => a.at.getTime() - b.at.getTime());
-	cached = { fingerprint, observations };
+	if (complete) {
+		cached = { fingerprint, observations };
+	}
 	return observations;
 }
 
@@ -235,9 +245,9 @@ async function statRollout(file: string): Promise<RolloutFile | undefined> {
 }
 
 /**
- * Collects every `rate_limits` observation in the tail of a single rollout.
+ * Returns the observations in a rollout tail, or `undefined` if the read failed.
  */
-async function readRolloutTail(file: string): Promise<Observation[]> {
+async function readRolloutTail(file: string): Promise<Observation[] | undefined> {
 	let tail: string;
 	try {
 		const handle = await fs.open(file, "r");
@@ -255,7 +265,7 @@ async function readRolloutTail(file: string): Promise<Observation[]> {
 			await handle.close();
 		}
 	} catch {
-		return [];
+		return undefined;
 	}
 
 	return tail
