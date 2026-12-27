@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 
-import { streamDeck, type DidReceiveSettingsEvent, type KeyDownEvent, type WillDisappearEvent } from "@elgato/streamdeck";
+import { streamDeck, type DidReceiveSettingsEvent, type KeyDownEvent, type WillAppearEvent, type WillDisappearEvent } from "@elgato/streamdeck";
 
 import { WeeklyLimit } from "../src/actions/weekly-limit";
 import { renderKey } from "../src/render";
@@ -127,4 +127,36 @@ test("a rejected dashboard request stays inside the weekly key handler", async (
 		payload: { settings: {} }
 	} as unknown as KeyDownEvent);
 	assert.equal(log.mock.calls[0].arguments[1], failure);
+});
+
+test("the weekly ticker continues refreshing after a backward clock correction", async (context) => {
+	context.mock.timers.enable({ apis: ["Date", "setInterval"], now: 7_200_000 });
+	const key = makeKey("weekly");
+	const action = weekly(context, [key], async () => "");
+	await action.onWillAppear({ action: key, payload: { settings: {} } } as unknown as WillAppearEvent);
+	context.mock.method(Date, "now", () => 3_600_000);
+	context.mock.timers.tick(60_000);
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(key.images.length, 2);
+});
+
+test("overlapping weekly ticks skip a key already refreshed by the later tick", async (context) => {
+	context.mock.timers.enable({ apis: ["Date", "setInterval"], now: 7_200_000 });
+	const first = makeKey("first");
+	const second = makeKey("second");
+	const action = weekly(context, [first, second], async () => "");
+	const appear = (key: ReturnType<typeof makeKey>) =>
+		action.onWillAppear({ action: key, payload: { settings: {} } } as unknown as WillAppearEvent);
+	await appear(first);
+	await appear(second);
+	const release = Promise.withResolvers<void>();
+	first.setTitle = () => release.promise;
+	context.mock.timers.tick(59_000);
+	context.mock.timers.tick(1_000);
+	context.mock.timers.tick(1_000);
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(second.images.length, 2);
+	release.resolve();
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(second.images.length, 2);
 });
