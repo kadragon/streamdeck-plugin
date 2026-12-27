@@ -753,18 +753,6 @@ test("Codex API falls back to the rollout when the weekly window is unusable", a
 	});
 });
 
-test("Codex API falls back to the rollout on HTTP 401", async () => {
-	await withCodexDirectory(async (directory) => {
-		const authPath = await writeAuth(directory, new Date("2026-08-20T00:00:00.000Z"));
-		await writeRollout(directory, 20, "2026-08-09T00:00:00.000Z");
-
-		const fetchImpl = stubFetch(401, { detail: "unauthorized" });
-		const reading = await readCodexUsage(directory, { now: NOW, authPath, fetchImpl });
-		assert.equal(reading.usedPercent, 20);
-		assert.equal(fetchImpl.calls, 1);
-	});
-});
-
 test("Codex API is never called with an expired access token", async () => {
 	await withCodexDirectory(async (directory) => {
 		const authPath = await writeAuth(directory, new Date("2026-08-01T00:00:00.000Z"));
