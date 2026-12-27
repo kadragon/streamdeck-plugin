@@ -1011,12 +1011,21 @@ test("Claude burn estimates ignore history that advanced after the snapshot was 
 			JSON.stringify({ updated_at, seven_day: { used_percentage } });
 		const snapshot = record("2026-12-01T12:00:00Z", 20);
 		await fs.writeFile(path.join(directory, "claude.json"), snapshot);
-		await fs.writeFile(path.join(directory, "claude-history.jsonl"), [
-			record("2026-12-01T11:00:00Z", 10), snapshot, record("2026-12-01T12:00:01Z", 50)
-		].join("\n"));
+		for (const appendedAt of ["2026-12-01T12:00:01Z", "2026-12-01T12:00:00Z"]) {
+			await fs.writeFile(path.join(directory, "claude-history.jsonl"), [
+				record("2026-12-01T11:00:00Z", 10), snapshot, record(appendedAt, 50)
+			].join("\n"));
 
-		const reading = await readClaudeUsage(directory);
-		assert.equal(projectExhaustion(reading, reading.observedAt)?.percentPerHour, 10);
+			const reading = await readClaudeUsage(directory);
+			assert.equal(projectExhaustion(reading, reading.observedAt)?.percentPerHour, 10);
+		}
+
+		// A drop before the snapshot within the same second still marks a reset.
+		await fs.writeFile(path.join(directory, "claude-history.jsonl"), [
+			record("2026-12-01T11:00:00Z", 10), record("2026-12-01T12:00:00Z", 50), snapshot
+		].join("\n"));
+		const reset = await readClaudeUsage(directory);
+		assert.equal(projectExhaustion(reset, reset.observedAt), undefined);
 	} finally {
 		await fs.rm(directory, { recursive: true, force: true });
 	}
@@ -1046,5 +1055,26 @@ test("Codex keeps a complete observation at the rollout tail boundary", async ()
 
 		const reading = await readCodexUsage(directory, { now: NOW, authPath: path.join(directory, "absent-auth.json") });
 		assert.equal(reading.usedPercent, 42);
+	});
+});
+
+test("Codex callers after a clock rollback share a fresh request once the old request settles", async () => {
+	await withCodexDirectory(async (directory) => {
+		const authPath = await writeAuth(directory, later(NOW, 3600));
+		const held = heldFetch();
+		const first = readCodexUsage(directory, { now: NOW, authPath, fetchImpl: held.fetchImpl });
+		await held.started;
+		const fetchImpl = stubFetch(200, usageBody({ primary: { used_percent: 7, limit_window_seconds: 604800 } }));
+		const corrected = later(NOW, -3600);
+		const read = () => readCodexUsage(directory, { now: corrected, authPath, fetchImpl });
+		const second = read();
+		const third = read();
+		held.answer(Response.json(usageBody({ primary: { used_percent: 42, limit_window_seconds: 604800 } })));
+		assert.equal((await first).usedPercent, 42);
+		for (const reading of await Promise.all([second, third])) {
+			assert.deepEqual(reading.observedAt, corrected);
+			assert.equal(reading.usedPercent, 7);
+		}
+		assert.equal(fetchImpl.calls, 1);
 	});
 });

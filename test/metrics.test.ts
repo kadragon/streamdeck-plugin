@@ -365,3 +365,31 @@ test("dial presses during sampling keep other visible monitor keys updating", as
 	assert.ok(faces.length > 0);
 	assert.equal(reads, 1);
 });
+
+test("after wake every monitor follows the fastest visible interval until that key leaves", async (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	t.mock.method(Object.getPrototypeOf(createWindowsMetricsSampler()), "read", async () => ({ gpus: [], disks: [] }));
+	const monitor = new SystemMonitor();
+	const slow = { id: "slow", isKey: () => true, setTitle: async () => {}, setImage: t.mock.fn(async () => {}) };
+	const fast = { ...slow, id: "fast", setImage: async () => {} };
+	const visible = [slow, fast];
+	Object.defineProperty(monitor, "actions", { value: visible });
+	for (const key of visible) {
+		await monitor.onWillAppear({
+			action: key, payload: { settings: { refreshSeconds: key === fast ? "10" : "120" } }
+		} as unknown as WillAppearEvent);
+	}
+	await monitor.refreshAll({ force: "wake" });
+	slow.setImage.mock.resetCalls();
+	t.mock.timers.tick(10_000);
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(slow.setImage.mock.callCount(), 1);
+	visible.pop();
+	monitor.onWillDisappear({ action: fast } as unknown as WillDisappearEvent);
+	t.mock.timers.tick(119_000);
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(slow.setImage.mock.callCount(), 1);
+	t.mock.timers.tick(1_000);
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(slow.setImage.mock.callCount(), 2);
+});

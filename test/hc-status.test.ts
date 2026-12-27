@@ -303,3 +303,46 @@ test("a press follows the latest HC read across repeated wake events", async () 
 	await Promise.all([press, wake, secondWake]);
 	assert.deepEqual(focused, ["fresh"]);
 });
+
+for (const transition of ["wake", "reconnect"]) {
+	test(`a press waiting on an old HC tick reuses the completed ${transition} poll`, async (t) => {
+		t.mock.timers.enable({ apis: ["setInterval"] });
+		const pending = Promise.withResolvers<void>();
+		const focused: string[] = [];
+		let reads = 0;
+		const action = new HcAgentStatus(async () => {
+			if (++reads === 1) {
+				await pending.promise;
+				return { running: ["old"], waiting: [] };
+			}
+			if (reads === 2) {
+				return { running: ["fresh"], waiting: [] };
+			}
+			throw new Error("redundant poll failed");
+		}, async (address) => { focused.push(address); });
+		const faces: string[] = [];
+		const key = {
+			id: "hc", isKey: () => true, setTitle: async () => {},
+			setImage: async (image: string) => { faces.push(image); }
+		};
+		const visible = [key];
+		Object.defineProperty(action, "actions", { value: visible });
+		const tick = action.refreshAll();
+		const press = action.onKeyDown({ action: key } as unknown as KeyDownEvent);
+		await new Promise((resolve) => setImmediate(resolve));
+		if (transition === "reconnect") {
+			visible.pop();
+			action.onWillDisappear({ action: key } as unknown as WillDisappearEvent);
+			visible.push({ ...key });
+		}
+		const replacement = transition === "wake"
+			? action.refreshAll({ force: true })
+			: action.onWillAppear({ action: visible[0], payload: { settings: {} } } as unknown as WillAppearEvent);
+		await new Promise((resolve) => setImmediate(resolve));
+		pending.resolve();
+		await Promise.all([tick, press, replacement]);
+		assert.equal(reads, 2);
+		assert.deepEqual(focused, transition === "wake" ? ["fresh"] : []);
+		assert.equal(faces.at(-1), renderHcAgentKey("running", { running: ["fresh"], waiting: [] }));
+	});
+}

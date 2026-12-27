@@ -44,8 +44,9 @@ power come from:
 nvidia-smi.exe --query-gpu=index,utilization.gpu,temperature.gpu,memory.used,memory.total,power.draw --format=csv,noheader,nounits
 ```
 
-The key refreshes immediately when it appears, every fifteen seconds while visible, and again after
-system wake. If PowerShell counters, `nvidia-smi.exe`, or an individual reading is unavailable or
+The key refreshes when it appears and on system wake. Set **Refresh** to 10–120 seconds (default 15).
+All visible monitor keys and dials share the shortest interval. Hiding the fastest one lets the others
+return to their own shortest interval. If PowerShell counters, `nvidia-smi.exe`, or an individual reading is unavailable or
 invalid, that field shows `--` rather than zero. A gauge under the value shows how full the metric is;
 a missing reading draws no fill at all, so it can never be read as a low value. On CPU and GPU the
 measured temperature is shown as a value and also tints the key background: green below 60 C, amber

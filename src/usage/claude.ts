@@ -153,10 +153,16 @@ async function readHistory(historyPath: string, latest: Omit<UsageReading, "hist
 		? latest.observedAt.getTime() - WEEK_MS + 1
 		: latest.resetsAt.getTime() - WEEK_MS;
 	const samples: UsageSample[] = [];
-	for (const line of raw.split("\n").slice(-MAX_HISTORY_LINES)) {
-		const observation = parseWrapperObservation(line);
-		// A concurrent wrapper can append a newer reading between the snapshot and history reads.
+	const history = raw.split("\n").slice(-MAX_HISTORY_LINES).map(parseWrapperObservation);
+	// Wrapper timestamps have only second precision. Use append order to break ties
+	// when a concurrent writer advances history after we read the snapshot.
+	const snapshotIndex = history.findLastIndex((entry) =>
+		entry?.observedAt.getTime() === latest.observedAt.getTime() && entry.usedPercent === latest.usedPercent);
+	for (const [index, observation] of history.entries()) {
 		if (observation === undefined || observation.observedAt > latest.observedAt) {
+			continue;
+		}
+		if (snapshotIndex >= 0 && index > snapshotIndex && observation.observedAt.getTime() === latest.observedAt.getTime()) {
 			continue;
 		}
 		// An earlier snapshot may be the only one that reports a reset between readings.
