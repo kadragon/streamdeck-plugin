@@ -143,7 +143,7 @@ async function readRolloutObservations(sessionsDir: string): Promise<Observation
 		// later one can improve the reading. The collected span alone would not prove that: a resumed
 		// session covers a long time by itself while other sessions hold the samples in between.
 		const unreadAgeMs = latestTime(observations) - file.mtimeMs;
-		if (unreadAgeMs >= MAX_LOOKBACK_MS || (unreadAgeMs >= TARGET_HISTORY_SPAN_MS && currentWindowSpan(observations) >= TARGET_HISTORY_SPAN_MS)) {
+		if (unreadAgeMs > MAX_LOOKBACK_MS || (unreadAgeMs >= TARGET_HISTORY_SPAN_MS && currentWindowSpan(observations) >= TARGET_HISTORY_SPAN_MS)) {
 			break;
 		}
 

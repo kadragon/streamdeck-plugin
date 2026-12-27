@@ -663,6 +663,16 @@ test("Codex rollout keeps recent samples of other sessions when a resumed one sp
 	});
 });
 
+test("Codex burn rate includes a separate session exactly twelve hours earlier", async () => {
+	await withCodexDirectory(async (directory) => {
+		await writeSession(directory, 8, [[6, "2026-08-09T08:00:00Z"]]);
+		await writeSession(directory, 20, [[30, "2026-08-09T20:00:00Z"]]);
+
+		const reading = await readCodexUsage(directory, { now: NOW, authPath: path.join(directory, "absent-auth.json") });
+		assert.equal(projectExhaustion(reading, NOW)?.percentPerHour, 2);
+	});
+});
+
 test("Codex rollout burn rate ignores a resumed session's day-old sample", async () => {
 	await withCodexDirectory(async (directory) => {
 		await writeSession(directory, 1, [[10, "2026-08-08T10:00:00.000Z"], [25, "2026-08-09T19:00:00.000Z"]]);
