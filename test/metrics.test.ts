@@ -241,3 +241,14 @@ for (const dial of [false, true]) {
 		assert.equal(writes, 0);
 	});
 }
+
+test("a clock rollback invalidates a settled Windows sample but still shares the next read", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: 7_200_000 });
+	let calls = 0;
+	const sampler = createWindowsMetricsSampler(async () => ({ gpus: [], disks: [], cpuUsagePercent: ++calls }));
+	await sampler.read();
+	t.mock.timers.setTime(3_600_000);
+	const [first, second] = await Promise.all([sampler.read(), sampler.read()]);
+	assert.equal(first.cpuUsagePercent, 2);
+	assert.equal(first, second);
+});
