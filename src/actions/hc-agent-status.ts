@@ -48,6 +48,7 @@ export class HcAgentStatus extends SingletonAction<HcSettings> {
 	override onWillDisappear(event: WillDisappearEvent<HcSettings>): void {
 		this.#modes.delete(event.action.id);
 		if ([...this.actions].length === 0) {
+			this.#focus.cancelPending();
 			clearInterval(this.#ticker);
 			this.#ticker = undefined;
 		}

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { streamDeck, type DidReceiveSettingsEvent, type KeyDownEvent, type WillAppearEvent } from "@elgato/streamdeck";
+import { streamDeck, type DidReceiveSettingsEvent, type KeyDownEvent, type WillAppearEvent, type WillDisappearEvent } from "@elgato/streamdeck";
 
 import { HcAgentStatus } from "../src/actions/hc-agent-status";
 import { HcFocusCycle } from "../src/hc/focus";
@@ -197,4 +197,35 @@ test("skipping a press preserves the cursor while an empty list resets it", asyn
 
 	await Promise.all(readings.map(() => cycle.advance("running")));
 	assert.deepEqual(focused, ["a", "b", "a", "a"]);
+});
+
+test("reconnecting HC keys does not revive presses from before the disconnect", async (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const started = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const focused: string[] = [];
+	const action = new HcAgentStatus(
+		async () => ({ running: ["a", "b", "c"], waiting: [] }),
+		async (address) => {
+			focused.push(address);
+			started.resolve();
+			await release.promise;
+		}
+	);
+	const key = { id: "hc", isKey: () => true, setTitle: async () => {}, setImage: async () => {} };
+	const visible = [key];
+	Object.defineProperty(action, "actions", { value: visible });
+	const press = () => action.onKeyDown({ action: visible[0] } as unknown as KeyDownEvent);
+	const first = press();
+	await started.promise;
+	const queued = press();
+	visible.pop();
+	action.onWillDisappear({ action: key } as unknown as WillDisappearEvent);
+	visible.push({ ...key });
+	await action.onWillAppear({ action: visible[0], payload: { settings: {} } } as unknown as WillAppearEvent);
+	release.resolve();
+	await Promise.all([first, queued]);
+	assert.deepEqual(focused, ["a"]);
+	await press();
+	assert.deepEqual(focused, ["a", "b"]);
 });
