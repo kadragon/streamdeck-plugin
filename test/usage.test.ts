@@ -145,8 +145,8 @@ test("Claude wrapper keeps the last weekly observation when the percentage is mi
 
 		const env: NodeJS.ProcessEnv = { ...process.env, HOME: home };
 		delete env.CLAUDE_CONFIG_DIR;
-		const render = async (rateLimits: unknown) => {
-			const input = JSON.stringify({ model: { display_name: "Claude" }, rate_limits: rateLimits }, null, 2);
+		const render = async (rateLimits: unknown, suffix = "") => {
+			const input = JSON.stringify({ model: { display_name: "Claude" }, rate_limits: rateLimits }, null, 2) + suffix;
 			const result = spawnSync("bash", ["scripts/statusline-usage-snapshot.sh"], { env, input, encoding: "utf8" });
 			assert.equal(result.status, 0, result.stderr);
 			assert.equal(await fs.readFile(forwarded, "utf8"), input);
@@ -157,12 +157,14 @@ test("Claude wrapper keeps the last weekly observation when the percentage is mi
 		const fiveHour = { used_percentage: 12, resets_at: nowSeconds + 3600 };
 		const both = await render({ five_hour: fiveHour, seven_day: { used_percentage: 40, resets_at: nowSeconds + 86400 } });
 		assert.equal(both.usedPercent, 40);
-		assert.deepEqual(await render({ five_hour: fiveHour }), both);
+		assert.deepEqual(await render({ five_hour: fiveHour }, "\n\n"), both);
 
 		const history = path.join(home, ".claude", "ai-usage", "claude-history.jsonl");
 		const original = await fs.readFile(history, "utf8");
+		const repeated = await render({ seven_day: { used_percentage: 40, resets_at: nowSeconds + 86400 } });
+		assert.equal(await fs.readFile(history, "utf8"), original);
 		for (const used_percentage of [101, -1, "50"]) {
-			assert.deepEqual(await render({ seven_day: { used_percentage } }), both);
+			assert.deepEqual(await render({ seven_day: { used_percentage } }), repeated);
 		}
 		assert.equal(await fs.readFile(history, "utf8"), original);
 		assert.equal((await render({ seven_day: { used_percentage: 0 } })).usedPercent, 0);
@@ -490,6 +492,16 @@ test("Codex API backs off after a failure and cancels the unread body", async ()
 		const reading = await readCodexUsage(directory, { now: later(NOW, 121), authPath, fetchImpl });
 		assert.equal(fetchImpl.calls, 2);
 		assert.equal(reading.usedPercent, 20);
+
+		// Two failures hold retries for four minutes. A success restores the one-minute interval.
+		const recovered = stubFetch(200, usageBody({ primary: { used_percent: 31, limit_window_seconds: 604800 } }));
+		const read = (seconds: number) => readCodexUsage(directory, { now: later(NOW, seconds), authPath, fetchImpl: recovered });
+		assert.equal((await read(121 + 239)).usedPercent, 20);
+		assert.equal(recovered.calls, 0);
+		assert.equal((await read(121 + 240)).usedPercent, 31);
+		assert.equal(recovered.calls, 1);
+		await read(121 + 240 + 60);
+		assert.equal(recovered.calls, 2);
 	});
 });
 
@@ -719,14 +731,22 @@ test("Codex rollout tails are not re-read while every session is idle", async (t
 	});
 });
 
-test("Codex API falls back to the rollout when the percentage is unusable", async () => {
+test("Codex API falls back to the rollout when the weekly window is unusable", async () => {
 	await withCodexDirectory(async (directory) => {
 		const authPath = await writeAuth(directory, new Date("2026-08-20T00:00:00.000Z"));
 		await writeRollout(directory, 20, "2026-08-09T00:00:00.000Z");
 
-		for (const usedPercent of [null, Number.NaN, 101]) {
-			const fetchImpl = stubFetch(200, usageBody({ primary: { used_percent: usedPercent, limit_window_seconds: 604800 } }));
+		for (const primary of [
+			{ used_percent: null, limit_window_seconds: 604800 },
+			{ used_percent: Number.NaN, limit_window_seconds: 604800 },
+			{ used_percent: 101, limit_window_seconds: 604800 },
+			{ used_percent: 95 }
+		]) {
+			// Each invalid window must reach the reader outside the previous failure's backoff.
+			resetCodexUsageCache();
+			const fetchImpl = stubFetch(200, usageBody({ primary }));
 			const reading = await readCodexUsage(directory, { now: NOW, authPath, fetchImpl });
+			assert.equal(fetchImpl.calls, 1);
 			assert.equal(reading.usedPercent, 20);
 			assert.equal(reading.observedAt.toISOString(), "2026-08-09T00:00:00.000Z");
 		}
@@ -959,6 +979,13 @@ function restoreEnv(name: string, value: string | undefined): void {
 		process.env[name] = value;
 	}
 }
+
+test("burn projection ignores rounding noise until usage rises by half a point", () => {
+	const history = [{ at: later(NOW, -3600), usedPercent: 30 }];
+	const project = (usedPercent: number) => projectExhaustion({ history, usedPercent, observedAt: NOW }, NOW);
+	assert.equal(project(30.4), undefined);
+	assert.equal(project(30.5)?.percentPerHour, 0.5);
+});
 
 test("burn projection ignores samples before the latest reset", () => {
 	const reading: UsageReading = {

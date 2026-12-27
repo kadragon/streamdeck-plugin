@@ -86,8 +86,9 @@ test("Running and Waiting keys cycle through their own live terminals independen
 		async () => parseHcAgentStatus(JSON.stringify({ terminals })),
 		async (address) => { focused.push(address); }
 	);
-	const running = { id: "running", isKey: () => true, setImage: async () => {} };
-	const waiting = { ...running, id: "waiting" };
+	let runningImage: string | undefined;
+	const running = { id: "running", isKey: () => true, setImage: async (image: string) => { runningImage = image; } };
+	const waiting = { ...running, id: "waiting", setImage: async () => {} };
 	Object.defineProperty(action, "actions", { value: [running, waiting] });
 	const press = (key: typeof running) => action.onKeyDown({ action: key } as unknown as KeyDownEvent);
 
@@ -103,6 +104,7 @@ test("Running and Waiting keys cycle through their own live terminals independen
 	const live = terminals;
 	terminals = undefined;
 	await press(running);
+	assert.equal(runningImage, renderHcAgentKey("running", undefined));
 	terminals = live;
 	await press(running);
 	await press(waiting);

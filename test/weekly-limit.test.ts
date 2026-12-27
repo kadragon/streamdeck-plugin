@@ -19,11 +19,13 @@ function makeKey(id: string) {
 	};
 }
 
-function weekly(context: TestContext, keys: ReturnType<typeof makeKey>[], snapshot: () => Promise<string>) {
+function weekly(context: TestContext, keys: ReturnType<typeof makeKey>[], snapshot: () => Promise<string>, history = "") {
 	const action = new WeeklyLimit();
 	Object.defineProperty(action, "actions", { value: keys });
-	context.mock.method(fs, "readFile", async (file: string) =>
-		file.endsWith("account-usage-claude.json") ? snapshot() : "");
+	context.mock.method(fs, "readFile", async (file: string) => {
+		if (file.endsWith("claude-history.jsonl")) return history;
+		return file.endsWith("account-usage-claude.json") ? snapshot() : "";
+	});
 	return action;
 }
 
@@ -77,6 +79,42 @@ test("dims a recent weekly reading after reset and shows its age", async (contex
 		JSON.stringify({ used: 42, observed: now - 600, reset: now - 60 }));
 	await action.refreshAll();
 	assert.deepEqual(key.images, [renderKey({ source: "claude", usedPercent: 42, caption: "10m ago", stale: true })]);
+});
+
+test("dims an old reading even when the weekly reset is still ahead", async (context) => {
+	const key = makeKey("weekly");
+	const now = Math.floor(Date.now() / 1000);
+	const action = weekly(context, [key], async () =>
+		JSON.stringify({ used: 42, observed: now - 7 * 3600, reset: now + 3600 }));
+	await action.refreshAll();
+	assert.deepEqual(key.images, [renderKey({ source: "claude", usedPercent: 42, caption: "7h 0m ago", stale: true })]);
+});
+
+test("the weekly key highlights usage at the configured alert threshold", async (context) => {
+	const key = makeKey("weekly");
+	const now = Math.floor(Date.now() / 1000);
+	const action = weekly(context, [key], async () =>
+		JSON.stringify({ used: 75, observed: now, reset: now + 3600 }));
+	await action.onDidReceiveSettings({
+		action: key, payload: { settings: { alertPercent: 75 } }
+	} as unknown as DidReceiveSettingsEvent<{ alertPercent: number }>);
+	assert.deepEqual(key.images, [renderKey({ source: "claude", usedPercent: 75, caption: "in 1h 0m", danger: true })]);
+});
+
+test("the weekly key warns only when usage will run out before reset", async (context) => {
+	const key = makeKey("weekly");
+	const now = Math.floor(Date.now() / 1000);
+	let reset = now + 3 * 3600;
+	// A rise from 70 to 80 in one hour leaves two hours of allowance.
+	const history = JSON.stringify({ updated_at: (now - 3600) * 1000, seven_day: { used_percentage: 70 } });
+	const action = weekly(context, [key], async () => JSON.stringify({ used: 80, observed: now, reset }), history);
+	await action.refreshAll();
+	reset = now + 3600;
+	await action.refreshAll();
+	assert.deepEqual(key.images, [
+		renderKey({ source: "claude", usedPercent: 80, caption: "out in 2h 0m", warn: true }),
+		renderKey({ source: "claude", usedPercent: 80, caption: "in 1h 0m" })
+	]);
 });
 
 test("reads each weekly Claude key from its own directory and keeps Herdr to keys without one", async (context) => {

@@ -31,6 +31,15 @@ test("Windows metric parsers validate optional fields and calculate GPU memory u
 	assert.equal(selectSystemMetric({ ...computer, gpus }, "gpu-power", 0).value, 120);
 });
 
+test("GPU readings follow the selected device and reject impossible memory usage", () => {
+	const gpus = parseNvidiaMetrics("0, 75, 70, 9000, 8000, 120\n2, 12, 45, 2000, 8000, 35");
+	const metrics = { disks: [], gpus };
+	assert.deepEqual(selectSystemMetric(metrics, "gpu", 2), { value: 12, temperatureC: 45, unit: "percent" });
+	assert.equal(selectSystemMetric(metrics, "gpu-memory", 2).value, 25);
+	assert.equal(selectSystemMetric(metrics, "gpu-power", 2).value, 35);
+	assert.equal(selectSystemMetric(metrics, "gpu-memory", 0).value, undefined);
+});
+
 test("CPU temperature prefers the LibreHardwareMonitor package sensor over the ACPI thermal zone", () => {
 	const withPackage = parsePowerShellMetrics(JSON.stringify({
 		cpuUsagePercent: 20,
