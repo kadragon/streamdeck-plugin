@@ -1048,3 +1048,24 @@ test("Codex keeps a complete observation at the rollout tail boundary", async ()
 		assert.equal(reading.usedPercent, 42);
 	});
 });
+
+test("Codex callers after a clock rollback share a fresh request once the old request settles", async () => {
+	await withCodexDirectory(async (directory) => {
+		const authPath = await writeAuth(directory, later(NOW, 3600));
+		const held = heldFetch();
+		const first = readCodexUsage(directory, { now: NOW, authPath, fetchImpl: held.fetchImpl });
+		await held.started;
+		const fetchImpl = stubFetch(200, usageBody({ primary: { used_percent: 7, limit_window_seconds: 604800 } }));
+		const corrected = later(NOW, -3600);
+		const read = () => readCodexUsage(directory, { now: corrected, authPath, fetchImpl });
+		const second = read();
+		const third = read();
+		held.answer(Response.json(usageBody({ primary: { used_percent: 42, limit_window_seconds: 604800 } })));
+		assert.equal((await first).usedPercent, 42);
+		for (const reading of await Promise.all([second, third])) {
+			assert.deepEqual(reading.observedAt, corrected);
+			assert.equal(reading.usedPercent, 7);
+		}
+		assert.equal(fetchImpl.calls, 1);
+	});
+});

@@ -17,7 +17,7 @@ const USER_AGENT = "codex_cli_rs/0.147.0";
 /** A refresh must never outlive its own tick, so the request is abandoned after this long. */
 const REQUEST_TIMEOUT_MS = 5000;
 
-/** Shortest gap between two requests, whatever refresh interval the keys are set to. Codex CLI polls at this rate. */
+/** Reuse successful responses for one minute while the clock moves forward. */
 const MIN_REFETCH_MS = 60 * 1000;
 
 /** Ceiling on the failure backoff, so a recovered endpoint is picked up again within a quarter hour. */
@@ -182,7 +182,7 @@ async function readCodexAuth(authPath: string, now: Date): Promise<CodexAuth | u
 let cache: { at: Date; value?: CodexApiUsage; failures: number } | undefined;
 
 /** The request being made right now, so reads that overlap wait for its answer instead of sending their own. */
-let inFlight: Promise<CodexApiUsage | undefined> | undefined;
+let inFlight: { at: Date; promise: Promise<CodexApiUsage | undefined> } | undefined;
 
 /**
  * Discards the memoised outcome.
@@ -206,11 +206,9 @@ function reuseWindowMs(failures: number): number {
 /**
  * Reads the current weekly usage from the endpoint, or `undefined` when it cannot be trusted.
  *
- * The answer is memoised: keys tick once a second and may be configured to refresh far faster than the
- * quota can move, so the request rate is pinned to {@link MIN_REFETCH_MS} — the interval the Codex CLI
- * itself polls at — regardless of how often this is called. Reuse is judged against the caller's clock,
- * never a wall clock, so the behaviour is deterministic under test. A read that starts while a request
- * is still running joins it, with the options of the read that sent it.
+ * Keys share a running request and reuse a successful answer for {@link MIN_REFETCH_MS}.
+ * A caller whose clock moved behind the request time waits for it to settle, then refreshes
+ * on the corrected clock. This also applies to cached failures and their backoff.
  *
  * Every failure mode — missing credentials, non-200, network error, timeout, unparseable or invalid
  * body — collapses to `undefined` so the caller can fall back to the rollout files unchanged. This is
@@ -225,10 +223,20 @@ export async function fetchCodexUsage(options: CodexUsageOptions): Promise<Codex
 		}
 	}
 
-	inFlight ??= refreshCache(options).finally(() => {
-		inFlight = undefined;
-	});
-	return inFlight;
+	// A clock correction can also happen during a request. Let it finish, then have
+	// the corrected callers share one replacement instead of a future observation.
+	if (inFlight !== undefined && options.now < inFlight.at) {
+		await inFlight.promise;
+		return fetchCodexUsage(options);
+	}
+
+	inFlight ??= {
+		at: options.now,
+		promise: refreshCache(options).finally(() => {
+			inFlight = undefined;
+		})
+	};
+	return inFlight.promise;
 }
 
 /**
