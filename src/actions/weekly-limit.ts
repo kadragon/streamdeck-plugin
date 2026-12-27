@@ -135,12 +135,16 @@ export class WeeklyLimit extends SingletonAction<WeeklyLimitSettings> {
 		const { settings } = ev.payload;
 		const url = settings.dashboardUrl?.trim() || DEFAULT_DASHBOARDS[settings.source ?? "claude"];
 
-		if (url === "") {
-			await ev.action.showAlert();
-			return;
-		}
+		try {
+			if (url === "") {
+				await ev.action.showAlert();
+				return;
+			}
 
-		await streamDeck.system.openUrl(url);
+			await streamDeck.system.openUrl(url);
+		} catch (err) {
+			streamDeck.logger.error("failed to open weekly usage dashboard", err);
+		}
 	}
 
 	/**

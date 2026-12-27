@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 
-import { streamDeck, type DidReceiveSettingsEvent, type WillDisappearEvent } from "@elgato/streamdeck";
+import { streamDeck, type DidReceiveSettingsEvent, type KeyDownEvent, type WillDisappearEvent } from "@elgato/streamdeck";
 
 import { WeeklyLimit } from "../src/actions/weekly-limit";
 import { renderKey } from "../src/render";
@@ -114,4 +114,17 @@ test("reads each weekly Claude key from its own directory and keeps Herdr to key
 	assert.deepEqual(await show(path.resolve("/accounts/missing")), [renderKey({ source: "claude", caption: "no data" })]);
 	assert.deepEqual(await show(), herdr);
 	assert.deepEqual(await show(" "), herdr);
+});
+
+test("a rejected dashboard request stays inside the weekly key handler", async (context) => {
+	const failure = new Error("SDK send failed");
+	const system = streamDeck.system;
+	const log = context.mock.method(streamDeck.logger, "error", () => {});
+	context.mock.getter(streamDeck, "system", () => ({
+		...system, openUrl: async () => { throw failure; }
+	}));
+	await new WeeklyLimit().onKeyDown({
+		payload: { settings: {} }
+	} as unknown as KeyDownEvent);
+	assert.equal(log.mock.calls[0].arguments[1], failure);
 });
