@@ -116,8 +116,12 @@ export class HcAgentStatus extends SingletonAction<HcSettings> {
 
 	async #refreshForPress(): Promise<HcAgentStatusReading | undefined> {
 		// A tick already in flight read `hc ls` before this press; wait for it, then read again.
+		const revision = this.#revision;
 		await this.#refreshing?.catch(() => undefined);
-		await this.refreshAll();
+		// Wake or reconnect already requested a newer list, even if that poll has finished.
+		if (revision === this.#revision) {
+			await this.refreshAll();
+		}
 		// Each wake can supersede the poll the press was waiting for.
 		while (this.#refreshing) {
 			await this.#refreshing;
