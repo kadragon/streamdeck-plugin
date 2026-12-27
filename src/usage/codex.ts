@@ -56,15 +56,15 @@ export async function readCodexUsage(
 	sessionsDir = path.join(os.homedir(), ".codex", "sessions"),
 	options: CodexUsageOptions
 ): Promise<UsageReading> {
-	let observations: Observation[] = [];
+	// Check the clock before filesystem work can reorder overlapping callers.
 	let rolloutError: unknown;
-	try {
-		observations = await readRolloutObservations(sessionsDir);
-	} catch (err) {
-		rolloutError = err;
-	}
-
-	const api = await fetchCodexUsage(options);
+	const [api, observations] = await Promise.all([
+		fetchCodexUsage(options),
+		readRolloutObservations(sessionsDir).catch((err) => {
+			rolloutError = err;
+			return [];
+		})
+	]);
 
 	if (api !== undefined) {
 		// Rollouts may have advanced while the API answer was cached.

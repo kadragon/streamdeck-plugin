@@ -994,3 +994,16 @@ test("Claude burn estimates ignore history that advanced after the snapshot was 
 		await fs.rm(directory, { recursive: true, force: true });
 	}
 });
+
+test("Codex refreshes after a backward clock correction instead of returning a future observation", async () => {
+	await withCodexDirectory(async (directory) => {
+		const authPath = await writeAuth(directory, later(NOW, 3600));
+		const fetchImpl = stubFetch(200, usageBody({ primary: { used_percent: 42, limit_window_seconds: 604800 } }));
+		const read = (now: Date) => readCodexUsage(directory, { now, authPath, fetchImpl });
+		await read(NOW);
+		const corrected = later(NOW, -3600);
+		assert.deepEqual((await read(corrected)).observedAt, corrected);
+		await read(later(corrected, 15));
+		assert.equal(fetchImpl.calls, 2);
+	});
+});

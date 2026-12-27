@@ -218,8 +218,11 @@ function reuseWindowMs(failures: number): number {
  * {@link CodexUsageOptions.onFailure} so the fallback is diagnosable rather than silent.
  */
 export async function fetchCodexUsage(options: CodexUsageOptions): Promise<CodexApiUsage | undefined> {
-	if (cache !== undefined && options.now.getTime() - cache.at.getTime() < reuseWindowMs(cache.failures)) {
-		return cache.value;
+	if (cache !== undefined) {
+		const elapsed = options.now.getTime() - cache.at.getTime();
+		if (elapsed >= 0 && elapsed < reuseWindowMs(cache.failures)) {
+			return cache.value;
+		}
 	}
 
 	inFlight ??= refreshCache(options).finally(() => {
