@@ -118,8 +118,10 @@ export class HcAgentStatus extends SingletonAction<HcSettings> {
 		// A tick already in flight read `hc ls` before this press; wait for it, then read again.
 		await this.#refreshing?.catch(() => undefined);
 		await this.refreshAll();
-		// Wake may have superseded the press's read while it was in flight.
-		await this.#refreshing;
+		// Each wake can supersede the poll the press was waiting for.
+		while (this.#refreshing) {
+			await this.#refreshing;
+		}
 		// With no key left, refreshAll() skipped the read and the cached list may be stale.
 		if ([...this.actions].length === 0) {
 			return undefined;

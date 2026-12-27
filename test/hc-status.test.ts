@@ -267,8 +267,9 @@ for (const transition of ["wake", "reconnect"]) {
 	});
 }
 
-test("a press whose HC read is superseded by wake uses the wake result", async () => {
+test("a press follows the latest HC read across repeated wake events", async () => {
 	const old = Promise.withResolvers<void>();
+	const replaced = Promise.withResolvers<void>();
 	const fresh = Promise.withResolvers<void>();
 	const started = Promise.withResolvers<void>();
 	const focused: string[] = [];
@@ -278,6 +279,10 @@ test("a press whose HC read is superseded by wake uses the wake result", async (
 			started.resolve();
 			await old.promise;
 			return { running: ["old"], waiting: [] };
+		}
+		if (reads === 2) {
+			await replaced.promise;
+			return { running: ["replaced"], waiting: [] };
 		}
 		await fresh.promise;
 		return { running: ["fresh"], waiting: [] };
@@ -289,7 +294,10 @@ test("a press whose HC read is superseded by wake uses the wake result", async (
 	const wake = action.refreshAll({ force: true });
 	old.resolve();
 	await new Promise((resolve) => setImmediate(resolve));
+	const secondWake = action.refreshAll({ force: true });
+	replaced.resolve();
+	await new Promise((resolve) => setImmediate(resolve));
 	fresh.resolve();
-	await Promise.all([press, wake]);
+	await Promise.all([press, wake, secondWake]);
 	assert.deepEqual(focused, ["fresh"]);
 });
