@@ -145,8 +145,8 @@ test("Claude wrapper keeps the last weekly observation when the percentage is mi
 
 		const env: NodeJS.ProcessEnv = { ...process.env, HOME: home };
 		delete env.CLAUDE_CONFIG_DIR;
-		const render = async (rateLimits: unknown) => {
-			const input = JSON.stringify({ model: { display_name: "Claude" }, rate_limits: rateLimits }, null, 2);
+		const render = async (rateLimits: unknown, suffix = "") => {
+			const input = JSON.stringify({ model: { display_name: "Claude" }, rate_limits: rateLimits }, null, 2) + suffix;
 			const result = spawnSync("bash", ["scripts/statusline-usage-snapshot.sh"], { env, input, encoding: "utf8" });
 			assert.equal(result.status, 0, result.stderr);
 			assert.equal(await fs.readFile(forwarded, "utf8"), input);
@@ -157,7 +157,7 @@ test("Claude wrapper keeps the last weekly observation when the percentage is mi
 		const fiveHour = { used_percentage: 12, resets_at: nowSeconds + 3600 };
 		const both = await render({ five_hour: fiveHour, seven_day: { used_percentage: 40, resets_at: nowSeconds + 86400 } });
 		assert.equal(both.usedPercent, 40);
-		assert.deepEqual(await render({ five_hour: fiveHour }), both);
+		assert.deepEqual(await render({ five_hour: fiveHour }, "\n\n"), both);
 
 		const history = path.join(home, ".claude", "ai-usage", "claude-history.jsonl");
 		const original = await fs.readFile(history, "utf8");

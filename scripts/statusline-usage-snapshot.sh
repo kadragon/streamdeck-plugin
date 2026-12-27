@@ -24,7 +24,8 @@ HISTORY="$SNAPSHOT_DIR/claude-history.jsonl"
 HISTORY_MAX_LINES=500
 HISTORY_TRIM_TO=300
 
-input=$(cat)
+# Read through EOF without command substitution stripping trailing newlines from the HUD input.
+IFS= read -r -d '' input || true
 
 # Claude Code may omit either window. Only replace a good reading with a weekly percentage
 # the reader accepts (isUsagePercent in src/usage/types.ts).
