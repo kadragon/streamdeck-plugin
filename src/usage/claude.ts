@@ -155,7 +155,8 @@ async function readHistory(historyPath: string, latest: Omit<UsageReading, "hist
 	const samples: UsageSample[] = [];
 	for (const line of raw.split("\n").slice(-MAX_HISTORY_LINES)) {
 		const observation = parseWrapperObservation(line);
-		if (observation === undefined) {
+		// A concurrent wrapper can append a newer reading between the snapshot and history reads.
+		if (observation === undefined || observation.observedAt > latest.observedAt) {
 			continue;
 		}
 		// An earlier snapshot may be the only one that reports a reset between readings.

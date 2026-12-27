@@ -976,3 +976,21 @@ test("burn projection ignores samples before the latest reset", () => {
 	assert.equal(projection?.percentPerHour, 10);
 });
 
+
+test("Claude burn estimates ignore history that advanced after the snapshot was read", async () => {
+	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "streamdeck-claude-"));
+	try {
+		const record = (updated_at: string, used_percentage: number) =>
+			JSON.stringify({ updated_at, seven_day: { used_percentage } });
+		const snapshot = record("2026-12-01T12:00:00Z", 20);
+		await fs.writeFile(path.join(directory, "claude.json"), snapshot);
+		await fs.writeFile(path.join(directory, "claude-history.jsonl"), [
+			record("2026-12-01T11:00:00Z", 10), snapshot, record("2026-12-01T12:00:01Z", 50)
+		].join("\n"));
+
+		const reading = await readClaudeUsage(directory);
+		assert.equal(projectExhaustion(reading, reading.observedAt)?.percentPerHour, 10);
+	} finally {
+		await fs.rm(directory, { recursive: true, force: true });
+	}
+});
