@@ -261,3 +261,13 @@ test("pressing a running timer during an edit pauses it until the new interval s
 	t.mock.timers.tick(2_000);
 	assert.match(key.faces.at(-1)!, />READY<[\s\S]*>30:00</);
 });
+
+test("a break timer hidden during title setup skips the obsolete draw", async (t) => {
+	const key = breakTimerKey(t);
+	const appearing = key.show(10);
+	key.hide();
+	await appearing;
+	assert.equal(key.faces.length, 0);
+	await key.show(10);
+	assert.equal(key.faces.length, 1);
+});
