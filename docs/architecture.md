@@ -16,7 +16,7 @@
 ```text
 src/plugin.ts                  # SDK registration and wake-up refresh
 src/actions/weekly-limit.ts    # Settings, lifecycle, ticker, source selection
-src/actions/system-metrics.ts  # Windows-only lifecycle, fifteen-second ticker, wake refresh
+src/actions/system-metrics.ts  # Windows-only lifecycle, shared refresh interval, wake refresh
 src/actions/hc-agent-status.ts # Visible-key polling and HC status rendering
 src/render.ts                  # Pure SVG key-face rendering and time formatting
 src/metrics/windows.ts         # Local PowerShell/Get-Counter and nvidia-smi reader
@@ -60,8 +60,9 @@ plugin -> actions -> render
 - Usage readers return `UsageReading`; invalid or missing local data becomes `NoUsageDataError`.
 - `renderKey` accepts a `KeyFace` and returns an SVG data URI; user-controlled caption text is escaped.
 - The Property Inspector sends settings through Stream Deck events; the ticker uses the latest event payload rather than polling IPC.
-- `SystemMonitor` refreshes visible keys and encoders every fifteen seconds, shares one local metrics sample
-  across all visible instances, and exposes a forced `refreshAll` hook for wake-up refreshes.
+- `SystemMonitor` shares a sample and a ticker across visible keys and encoders. The shortest visible
+  interval wins (10–120 seconds, default 15). Wake queues a fresh sample behind any running read.
+  If no monitor is visible, the first one to return requests that sample.
 - The System Monitor Property Inspector supplies the selected metric and GPU index through settings events; the ticker uses the latest event payload.
 - `readWindowsMetrics` rejects non-Windows hosts and keeps missing or invalid metric fields undefined.
 - System Monitor action metadata is Windows-only even though the package also supports macOS for other actions.
