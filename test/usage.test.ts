@@ -976,3 +976,48 @@ test("burn projection ignores samples before the latest reset", () => {
 	assert.equal(projection?.percentPerHour, 10);
 });
 
+
+test("Claude burn estimates ignore history that advanced after the snapshot was read", async () => {
+	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "streamdeck-claude-"));
+	try {
+		const record = (updated_at: string, used_percentage: number) =>
+			JSON.stringify({ updated_at, seven_day: { used_percentage } });
+		const snapshot = record("2026-12-01T12:00:00Z", 20);
+		await fs.writeFile(path.join(directory, "claude.json"), snapshot);
+		await fs.writeFile(path.join(directory, "claude-history.jsonl"), [
+			record("2026-12-01T11:00:00Z", 10), snapshot, record("2026-12-01T12:00:01Z", 50)
+		].join("\n"));
+
+		const reading = await readClaudeUsage(directory);
+		assert.equal(projectExhaustion(reading, reading.observedAt)?.percentPerHour, 10);
+	} finally {
+		await fs.rm(directory, { recursive: true, force: true });
+	}
+});
+
+test("Codex refreshes after a backward clock correction instead of returning a future observation", async () => {
+	await withCodexDirectory(async (directory) => {
+		const authPath = await writeAuth(directory, later(NOW, 3600));
+		const fetchImpl = stubFetch(200, usageBody({ primary: { used_percent: 42, limit_window_seconds: 604800 } }));
+		const read = (now: Date) => readCodexUsage(directory, { now, authPath, fetchImpl });
+		await read(NOW);
+		const corrected = later(NOW, -3600);
+		assert.deepEqual((await read(corrected)).observedAt, corrected);
+		await read(later(corrected, 15));
+		assert.equal(fetchImpl.calls, 2);
+	});
+});
+
+test("Codex keeps a complete observation at the rollout tail boundary", async () => {
+	await withCodexDirectory(async (directory) => {
+		const observation = JSON.stringify({
+			timestamp: NOW, payload: { rate_limits: { primary: { used_percent: 42, window_minutes: 10080 } } }
+		});
+		const padding = "x".repeat(512 * 1024 - observation.length - '{"text":""}'.length - 2);
+		const tail = [observation, JSON.stringify({ text: padding }), ""].join("\n");
+		await fs.writeFile(path.join(directory, "rollout-aligned.jsonl"), "{}\n" + tail);
+
+		const reading = await readCodexUsage(directory, { now: NOW, authPath: path.join(directory, "absent-auth.json") });
+		assert.equal(reading.usedPercent, 42);
+	});
+});

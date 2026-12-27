@@ -3,7 +3,9 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 
-import { accumulateRotationSteps, effectiveRefreshSeconds, isCurrentSystemMetricRevision, normalizeRefreshSeconds } from "../src/actions/system-metrics";
+import type { WillAppearEvent, WillDisappearEvent } from "@elgato/streamdeck";
+
+import { SystemMonitor, accumulateRotationSteps, effectiveRefreshSeconds, isCurrentSystemMetricRevision, normalizeRefreshSeconds } from "../src/actions/system-metrics";
 import { SYSTEM_METRIC_KINDS, stepSystemMetric } from "../src/metrics/types";
 import { createWindowsMetricsSampler, parseNvidiaMetrics, parsePowerShellMetrics, selectSystemMetric, type SystemMetrics } from "../src/metrics/windows";
 import { formatSystemMetric, systemMetricProgress } from "../src/render";
@@ -209,4 +211,44 @@ test("dial rotation steps on accumulated ticks and restarts the count on reversa
 	assert.deepEqual(accumulateRotationSteps(1, -1), { steps: 0, remainder: -1 });
 	assert.deepEqual(accumulateRotationSteps(3, 0), { steps: 0, remainder: 3 });
 	assert.deepEqual(accumulateRotationSteps(3, Number.NaN), { steps: 0, remainder: 3 });
+});
+
+for (const dial of [false, true]) {
+	test(`System Monitor drops obsolete ${dial ? "dial" : "key"} writes while preparing the display`, async (t) => {
+		t.mock.timers.enable({ apis: ["setInterval"] });
+		t.mock.method(Object.getPrototypeOf(createWindowsMetricsSampler()), "read", async () => ({ gpus: [], disks: [] }));
+		const action = new SystemMonitor();
+		const started = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		let writes = 0;
+		const prepare = async () => {
+			started.resolve();
+			await release.promise;
+		};
+		const write = async () => { writes++; };
+		const target = {
+			id: "monitor", isKey: () => !dial, isDial: () => dial,
+			setTitle: prepare, setImage: write, setFeedbackLayout: prepare, setFeedback: write
+		};
+		Object.defineProperty(action, "actions", { value: [] });
+		const pending = action.onWillAppear({
+			action: target, payload: { settings: {} }
+		} as unknown as WillAppearEvent);
+		await started.promise;
+		action.onWillDisappear({ action: target } as unknown as WillDisappearEvent);
+		release.resolve();
+		await pending;
+		assert.equal(writes, 0);
+	});
+}
+
+test("a clock rollback invalidates a settled Windows sample but still shares the next read", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: 7_200_000 });
+	let calls = 0;
+	const sampler = createWindowsMetricsSampler(async () => ({ gpus: [], disks: [], cpuUsagePercent: ++calls }));
+	await sampler.read();
+	t.mock.timers.setTime(3_600_000);
+	const [first, second] = await Promise.all([sampler.read(), sampler.read()]);
+	assert.equal(first.cpuUsagePercent, 2);
+	assert.equal(first, second);
 });

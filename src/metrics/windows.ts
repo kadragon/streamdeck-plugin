@@ -136,8 +136,11 @@ class WindowsMetricsSampler {
 		const maxAge = typeof maxAgeMs === "number" && Number.isFinite(maxAgeMs) && maxAgeMs > 0 ? maxAgeMs : this.#intervalMs;
 		const now = Date.now();
 		const current = this.#sample;
-		if (current !== undefined && (!current.settled || (!force && now - current.startedAt < maxAge))) {
-			return current.promise;
+		if (current !== undefined) {
+			const age = now - current.startedAt;
+			if (!current.settled || (!force && age >= 0 && age < maxAge)) {
+				return current.promise;
+			}
 		}
 
 		const sample: CachedSample = {

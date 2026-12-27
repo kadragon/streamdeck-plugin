@@ -135,12 +135,16 @@ export class WeeklyLimit extends SingletonAction<WeeklyLimitSettings> {
 		const { settings } = ev.payload;
 		const url = settings.dashboardUrl?.trim() || DEFAULT_DASHBOARDS[settings.source ?? "claude"];
 
-		if (url === "") {
-			await ev.action.showAlert();
-			return;
-		}
+		try {
+			if (url === "") {
+				await ev.action.showAlert();
+				return;
+			}
 
-		await streamDeck.system.openUrl(url);
+			await streamDeck.system.openUrl(url);
+		} catch (err) {
+			streamDeck.logger.error("failed to open weekly usage dashboard", err);
+		}
 	}
 
 	/**
@@ -173,8 +177,6 @@ export class WeeklyLimit extends SingletonAction<WeeklyLimitSettings> {
 	}
 
 	async #tick(): Promise<void> {
-		const now = Date.now();
-
 		for (const visible of this.actions) {
 			if (!visible.isKey()) {
 				continue;
@@ -182,7 +184,8 @@ export class WeeklyLimit extends SingletonAction<WeeklyLimitSettings> {
 
 			const settings = this.#settings.get(visible.id) ?? {};
 			const intervalMs = Math.max(5, settings.refreshSeconds ?? DEFAULT_REFRESH_SECONDS) * 1000;
-			if (now - (this.#lastRefresh.get(visible.id)?.startedAt ?? 0) < intervalMs) {
+			const elapsed = Date.now() - (this.#lastRefresh.get(visible.id)?.startedAt ?? 0);
+			if (elapsed >= 0 && elapsed < intervalMs) {
 				continue;
 			}
 

@@ -277,7 +277,8 @@ export class SystemMonitor extends SingletonAction<SystemMonitorSettings> {
 		diagnostic: "missing" | "unsupported",
 		revision: number
 	): Promise<void> {
-		if (!isCurrentSystemMetricRevision(this.#settingsRevision.get(target.id), revision)) {
+		const isCurrent = () => this.#settings.has(target.id) && isCurrentSystemMetricRevision(this.#settingsRevision.get(target.id), revision);
+		if (!isCurrent()) {
 			return;
 		}
 
@@ -300,11 +301,16 @@ export class SystemMonitor extends SingletonAction<SystemMonitorSettings> {
 		try {
 			if (target.isKey()) {
 				await target.setTitle("");
-				await target.setImage(renderSystemMonitor(face));
+				if (isCurrent()) {
+					await target.setImage(renderSystemMonitor(face));
+				}
 				return;
 			}
 
 			await target.setFeedbackLayout(DIAL_LAYOUT);
+			if (!isCurrent()) {
+				return;
+			}
 			const progress = systemMetricProgress(metric, reading.value);
 			await target.setFeedback({
 				title: systemHeaderLabel(metric, gpuIndex, diskDrive),

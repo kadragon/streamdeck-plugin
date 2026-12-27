@@ -40,7 +40,7 @@ export class BreakTimer extends SingletonAction<BreakTimerSettings> {
 	readonly #cycles = new Map<string, BreakTimerCycle>();
 
 	/** Pending interval changes, applied once the inspector stops saving new values. */
-	readonly #pendingIntervals = new Map<string, NodeJS.Timeout>();
+	readonly #pendingIntervals = new Map<string, { timeout: NodeJS.Timeout; intervalMinutes?: number | string }>();
 
 	/** Keys whose last draw failed, so the ticker retries a face that no longer changes with the clock. */
 	readonly #failedDraws = new Set<string>();
@@ -74,19 +74,25 @@ export class BreakTimer extends SingletonAction<BreakTimerSettings> {
 		const target = ev.action;
 
 		this.#cancelPendingInterval(target.id);
-		this.#pendingIntervals.set(
-			target.id,
-			setTimeout(() => {
-				this.#pendingIntervals.delete(target.id);
-				if (this.#cycle(target.id).applyInterval(intervalMinutes) && target.isKey()) {
-					void this.#render(target);
-				}
-			}, INTERVAL_SETTLE_MS)
-		);
+		const timeout = setTimeout(() => {
+			this.#pendingIntervals.delete(target.id);
+			if (this.#cycle(target.id).applyInterval(intervalMinutes) && target.isKey()) {
+				void this.#render(target);
+			}
+		}, INTERVAL_SETTLE_MS);
+		this.#pendingIntervals.set(target.id, { timeout, intervalMinutes });
 	}
 
 	override async onKeyDown(ev: KeyDownEvent<BreakTimerSettings>): Promise<void> {
-		this.#cycle(ev.action.id).press(Date.now());
+		const cycle = this.#cycle(ev.action.id);
+		const now = Date.now();
+		// Commit edits before starting, but let a running key pause while the edit settles.
+		const pending = this.#pendingIntervals.get(ev.action.id);
+		if (pending !== undefined && cycle.view(now).phase !== "running") {
+			this.#cancelPendingInterval(ev.action.id);
+			cycle.applyInterval(pending.intervalMinutes);
+		}
+		cycle.press(now);
 		await this.#render(ev.action);
 	}
 
@@ -143,7 +149,7 @@ export class BreakTimer extends SingletonAction<BreakTimerSettings> {
 	#cancelPendingInterval(actionId: string): void {
 		const pending = this.#pendingIntervals.get(actionId);
 		if (pending !== undefined) {
-			clearTimeout(pending);
+			clearTimeout(pending.timeout);
 			this.#pendingIntervals.delete(actionId);
 		}
 	}

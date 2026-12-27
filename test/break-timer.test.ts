@@ -239,3 +239,25 @@ test("only the settled interval resets a running key", async (t) => {
 	t.mock.timers.tick(2_000);
 	assert.match(key.faces.at(-1)!, />READY<[\s\S]*>30:00</);
 });
+
+test("a press starts the pending interval without a delayed reset", async (t) => {
+	const key = breakTimerKey(t);
+	await key.show(25);
+	key.configure("3");
+	key.configure("30");
+	await key.press();
+	t.mock.timers.tick(2_000);
+	assert.match(key.faces.at(-1)!, />FOCUS<[\s\S]*>29:58</);
+});
+
+test("pressing a running timer during an edit pauses it until the new interval settles", async (t) => {
+	const key = breakTimerKey(t);
+	await key.show(25);
+	await key.press();
+	t.mock.timers.tick(13 * MINUTE);
+	key.configure("30");
+	await key.press();
+	assert.match(key.faces.at(-1)!, />PAUSED<[\s\S]*>12:00</);
+	t.mock.timers.tick(2_000);
+	assert.match(key.faces.at(-1)!, />READY<[\s\S]*>30:00</);
+});
