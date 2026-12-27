@@ -1007,3 +1007,17 @@ test("Codex refreshes after a backward clock correction instead of returning a f
 		assert.equal(fetchImpl.calls, 2);
 	});
 });
+
+test("Codex keeps a complete observation at the rollout tail boundary", async () => {
+	await withCodexDirectory(async (directory) => {
+		const observation = JSON.stringify({
+			timestamp: NOW, payload: { rate_limits: { primary: { used_percent: 42, window_minutes: 10080 } } }
+		});
+		const padding = "x".repeat(512 * 1024 - observation.length - '{"text":""}'.length - 2);
+		const tail = [observation, JSON.stringify({ text: padding }), ""].join("\n");
+		await fs.writeFile(path.join(directory, "rollout-aligned.jsonl"), "{}\n" + tail);
+
+		const reading = await readCodexUsage(directory, { now: NOW, authPath: path.join(directory, "absent-auth.json") });
+		assert.equal(reading.usedPercent, 42);
+	});
+});

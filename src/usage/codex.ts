@@ -253,14 +253,12 @@ async function readRolloutTail(file: string): Promise<Observation[] | undefined>
 		const handle = await fs.open(file, "r");
 		try {
 			const { size } = await handle.stat();
-			const start = Math.max(0, size - TAIL_BYTES);
+			// Include the preceding byte so a newline there preserves the first complete record.
+			const start = Math.max(0, size - TAIL_BYTES - 1);
 			const buffer = Buffer.alloc(size - start);
 			await handle.read(buffer, 0, buffer.length, start);
-			// A non-zero start almost certainly lands mid-line; that fragment is dropped below.
-			tail = buffer.toString("utf8");
-			if (start > 0) {
-				tail = tail.slice(tail.indexOf("\n") + 1);
-			}
+			const newline = size > TAIL_BYTES ? buffer.indexOf("\n") : -1;
+			tail = buffer.toString("utf8", newline + 1);
 		} finally {
 			await handle.close();
 		}
