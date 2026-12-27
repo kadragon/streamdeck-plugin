@@ -178,23 +178,23 @@ export class SystemMonitor extends SingletonAction<SystemMonitorSettings> {
 	override onDialUp(_ev: DialUpEvent<SystemMonitorSettings>): void {}
 
 	/** Refreshes every visible instance from one shared sample, optionally bypassing the interval cache. */
-	async refreshAll(options: { force?: boolean } = {}): Promise<void> {
+	async refreshAll(options: { force?: boolean | "wake" } = {}): Promise<void> {
 		const visible = [...this.actions].filter((candidate) => candidate.isKey() || candidate.isDial());
 		if (visible.length === 0) {
 			// A short sleep can end before the cached sample expires.
-			this.#refreshOnReturn ||= options.force === true;
+			this.#refreshOnReturn ||= options.force === "wake";
 			return;
 		}
 		const snapshots = visible.map((target) => ({
 			target,
 			settings: this.#settings.get(target.id) ?? {},
-			revision: options.force ? this.#nextRevision(target.id) : this.#settingsRevision.get(target.id) ?? 0
+			revision: options.force === "wake" ? this.#nextRevision(target.id) : this.#settingsRevision.get(target.id) ?? 0
 		}));
 
 		let metrics: SystemMetrics | undefined;
 		let diagnostic: "missing" | "unsupported" = "missing";
 		try {
-			metrics = await this.#sampler.read(options.force === true, this.#effectiveIntervalMs());
+			metrics = await this.#sampler.read(options.force, this.#effectiveIntervalMs());
 		} catch (err) {
 			diagnostic = err instanceof UnsupportedSystemMetricsError ? "unsupported" : "missing";
 			if (!(err instanceof UnsupportedSystemMetricsError)) {
@@ -262,7 +262,7 @@ export class SystemMonitor extends SingletonAction<SystemMonitorSettings> {
 		let metrics: SystemMetrics | undefined;
 		let diagnostic: "missing" | "unsupported" = "missing";
 		try {
-			const force = this.#refreshOnReturn;
+			const force = this.#refreshOnReturn ? "wake" : false;
 			this.#refreshOnReturn = false;
 			metrics = await this.#sampler.read(force, this.#effectiveIntervalMs());
 		} catch (err) {

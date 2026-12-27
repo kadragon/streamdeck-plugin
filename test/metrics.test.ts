@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 
-import type { WillAppearEvent, WillDisappearEvent } from "@elgato/streamdeck";
+import type { DialDownEvent, TouchTapEvent, WillAppearEvent, WillDisappearEvent } from "@elgato/streamdeck";
 
 import { SystemMonitor, accumulateRotationSteps, effectiveRefreshSeconds, isCurrentSystemMetricRevision, normalizeRefreshSeconds } from "../src/actions/system-metrics";
 import { SYSTEM_METRIC_KINDS, stepSystemMetric } from "../src/metrics/types";
@@ -265,7 +265,7 @@ test("a forced wake sample follows a pending read and shares the retry", async (
 	});
 	const tick = sampler.read();
 	t.mock.timers.tick(3_600_000);
-	const wake = sampler.read(true);
+	const wake = sampler.read("wake");
 	const dial = sampler.read(true);
 	assert.equal(calls, 1);
 	pending.resolve({ gpus: [], disks: [], cpuUsagePercent: 3 });
@@ -281,7 +281,7 @@ test("a pre-sleep refresh cannot paint its reading during the wake refresh", asy
 	const pending = Promise.withResolvers<SystemMetrics>();
 	const wake = Promise.withResolvers<SystemMetrics>();
 	t.mock.method(Object.getPrototypeOf(createWindowsMetricsSampler()), "read",
-		(force: boolean) => force ? wake.promise : pending.promise);
+		(force: boolean | "wake") => force === "wake" ? wake.promise : pending.promise);
 	const action = new SystemMonitor();
 	const faces: string[] = [];
 	const key = {
@@ -290,7 +290,7 @@ test("a pre-sleep refresh cannot paint its reading during the wake refresh", asy
 	};
 	Object.defineProperty(action, "actions", { value: [key] });
 	const before = action.onWillAppear({ action: key, payload: { settings: {} } } as unknown as WillAppearEvent);
-	const after = action.refreshAll({ force: true });
+	const after = action.refreshAll({ force: "wake" });
 	pending.resolve({ gpus: [], disks: [], cpuUsagePercent: 3 });
 	await before;
 	wake.resolve({ gpus: [], disks: [], cpuUsagePercent: 91 });
@@ -319,10 +319,40 @@ test("wake while hidden invalidates the Windows cache without sampling until a k
 	visible.pop();
 	action.onWillDisappear({ action: key } as unknown as WillDisappearEvent);
 	t.mock.timers.tick(60_000);
-	await action.refreshAll({ force: true });
+	await action.refreshAll({ force: "wake" });
 	assert.equal(calls, 1);
 	visible.push(key);
 	await show();
 	assert.equal(calls, 2);
 	assert.match(faces.at(-1)!, />2%</);
+});
+
+test("dial presses during sampling keep other visible monitor keys updating", async (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const pending = Promise.withResolvers<SystemMetrics>();
+	const next = Promise.withResolvers<SystemMetrics>();
+	let reads = 0;
+	const sampler = createWindowsMetricsSampler(() => ++reads === 1 ? pending.promise : next.promise);
+	t.mock.method(Object.getPrototypeOf(sampler), "read", sampler.read.bind(sampler));
+	const monitor = new SystemMonitor();
+	const faces: string[] = [];
+	const key = {
+		id: "cpu", isKey: () => true, setTitle: async () => {},
+		setImage: async (image: string) => { faces.push(decodeURIComponent(image)); }
+	};
+	const dial = {
+		id: "dial", isKey: () => false, isDial: () => true,
+		setFeedbackLayout: async () => {}, setFeedback: async () => {}
+	};
+	Object.defineProperty(monitor, "actions", { value: [key, dial] });
+	const appear = (action: typeof dial | typeof key) => monitor.onWillAppear({
+		action, payload: { settings: {} }
+	} as unknown as WillAppearEvent);
+	const initial = Promise.all([appear(key), appear(dial)]);
+	monitor.onDialDown({ action: dial } as unknown as DialDownEvent);
+	monitor.onTouchTap({ action: dial } as unknown as TouchTapEvent);
+	pending.resolve({ gpus: [], disks: [], cpuUsagePercent: 55 });
+	await initial;
+	assert.ok(faces.length > 0);
+	assert.equal(reads, 1);
 });

@@ -132,7 +132,7 @@ class WindowsMetricsSampler {
 	 * constructor interval. A configurable refresh rate has to pass its own value, otherwise a fast
 	 * ticker would keep re-rendering a sample the cache still considers fresh.
 	 */
-	read(force = false, maxAgeMs?: number): Promise<SystemMetrics> {
+	read(force: boolean | "wake" = false, maxAgeMs?: number): Promise<SystemMetrics> {
 		const maxAge = typeof maxAgeMs === "number" && Number.isFinite(maxAgeMs) && maxAgeMs > 0 ? maxAgeMs : this.#intervalMs;
 		const now = Date.now();
 		const current = this.#sample;
@@ -141,12 +141,12 @@ class WindowsMetricsSampler {
 				return current.promise;
 			}
 			const age = now - current.startedAt;
-			if (!force && (!current.settled || (age >= 0 && age < maxAge))) {
+			if ((!current.settled && force !== "wake") || (current.settled && !force && age >= 0 && age < maxAge)) {
 				return current.promise;
 			}
 		}
 
-		// A forced refresh needs data collected after the request. Queue one successor
+		// Only wake invalidates a running sample. Manual requests share it. Queue one successor
 		// behind a running sample, even if that sample fails, without overlapping commands.
 		const previous = current && !current.settled ? current.promise : undefined;
 		const start = () => {

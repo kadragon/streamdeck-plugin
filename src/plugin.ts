@@ -19,7 +19,7 @@ streamDeck.actions.registerAction(breakTimer);
 // Nothing is read while the machine sleeps, so every key is out of date on wake.
 streamDeck.system.onSystemDidWakeUp(() => {
 	weeklyLimit.refreshAll().catch((err) => streamDeck.logger.error("wake refresh failed", err));
-	systemMonitor.refreshAll({ force: true }).catch((err) => streamDeck.logger.error("system monitor wake refresh failed", err));
+	systemMonitor.refreshAll({ force: "wake" }).catch((err) => streamDeck.logger.error("system monitor wake refresh failed", err));
 	breakTimer.refreshAll().catch((err) => streamDeck.logger.error("break timer wake refresh failed", err));
 	hcAgentStatus.refreshAll({ force: true }).catch((err) => streamDeck.logger.error("HC status wake refresh failed", err));
 });
