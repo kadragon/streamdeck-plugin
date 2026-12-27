@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { streamDeck, type DidReceiveSettingsEvent, type KeyDownEvent, type WillAppearEvent } from "@elgato/streamdeck";
+import { streamDeck, type DidReceiveSettingsEvent, type KeyDownEvent, type WillAppearEvent, type WillDisappearEvent } from "@elgato/streamdeck";
 
 import { HcAgentStatus } from "../src/actions/hc-agent-status";
 import { HcFocusCycle } from "../src/hc/focus";
@@ -197,4 +197,107 @@ test("skipping a press preserves the cursor while an empty list resets it", asyn
 
 	await Promise.all(readings.map(() => cycle.advance("running")));
 	assert.deepEqual(focused, ["a", "b", "a", "a"]);
+});
+
+test("reconnecting HC keys does not revive presses from before the disconnect", async (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const started = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const focused: string[] = [];
+	const action = new HcAgentStatus(
+		async () => ({ running: ["a", "b", "c"], waiting: [] }),
+		async (address) => {
+			focused.push(address);
+			started.resolve();
+			await release.promise;
+		}
+	);
+	const key = { id: "hc", isKey: () => true, setTitle: async () => {}, setImage: async () => {} };
+	const visible = [key];
+	Object.defineProperty(action, "actions", { value: visible });
+	const press = () => action.onKeyDown({ action: visible[0] } as unknown as KeyDownEvent);
+	const first = press();
+	await started.promise;
+	const queued = press();
+	visible.pop();
+	action.onWillDisappear({ action: key } as unknown as WillDisappearEvent);
+	visible.push({ ...key });
+	await action.onWillAppear({ action: visible[0], payload: { settings: {} } } as unknown as WillAppearEvent);
+	release.resolve();
+	await Promise.all([first, queued]);
+	assert.deepEqual(focused, ["a"]);
+	await press();
+	assert.deepEqual(focused, ["a", "b"]);
+});
+
+for (const transition of ["wake", "reconnect"]) {
+	test(`HC ${transition} replaces an unfinished poll with a fresh terminal count`, async (t) => {
+		t.mock.timers.enable({ apis: ["setInterval"] });
+		const pending = Promise.withResolvers<void>();
+		let reads = 0;
+		const action = new HcAgentStatus(async () => {
+			if (++reads === 1) {
+				await pending.promise;
+				return { running: ["old"], waiting: [] };
+			}
+			return { running: ["a", "b"], waiting: [] };
+		});
+		const faces: string[] = [];
+		const key = {
+			id: "hc", isKey: () => true, setTitle: async () => {},
+			setImage: async (image: string) => { faces.push(decodeURIComponent(image)); }
+		};
+		const visible = [key];
+		Object.defineProperty(action, "actions", { value: visible });
+		const tick = action.refreshAll();
+		if (transition === "reconnect") {
+			visible.pop();
+			action.onWillDisappear({ action: key } as unknown as WillDisappearEvent);
+			visible.push({ ...key });
+		}
+		const fresh = transition === "wake"
+			? action.refreshAll({ force: true })
+			: action.onWillAppear({ action: visible[0], payload: { settings: {} } } as unknown as WillAppearEvent);
+		await new Promise((resolve) => setImmediate(resolve));
+		pending.resolve();
+		await Promise.all([tick, fresh]);
+		assert.equal(reads, 2);
+		assert.equal(faces.length, 1);
+		assert.match(faces[0], />2<\/text>/);
+	});
+}
+
+test("a press follows the latest HC read across repeated wake events", async () => {
+	const old = Promise.withResolvers<void>();
+	const replaced = Promise.withResolvers<void>();
+	const fresh = Promise.withResolvers<void>();
+	const started = Promise.withResolvers<void>();
+	const focused: string[] = [];
+	let reads = 0;
+	const action = new HcAgentStatus(async () => {
+		if (++reads === 1) {
+			started.resolve();
+			await old.promise;
+			return { running: ["old"], waiting: [] };
+		}
+		if (reads === 2) {
+			await replaced.promise;
+			return { running: ["replaced"], waiting: [] };
+		}
+		await fresh.promise;
+		return { running: ["fresh"], waiting: [] };
+	}, async (address) => { focused.push(address); });
+	const key = { id: "hc", isKey: () => true, setImage: async () => {} };
+	Object.defineProperty(action, "actions", { value: [key] });
+	const press = action.onKeyDown({ action: key } as unknown as KeyDownEvent);
+	await started.promise;
+	const wake = action.refreshAll({ force: true });
+	old.resolve();
+	await new Promise((resolve) => setImmediate(resolve));
+	const secondWake = action.refreshAll({ force: true });
+	replaced.resolve();
+	await new Promise((resolve) => setImmediate(resolve));
+	fresh.resolve();
+	await Promise.all([press, wake, secondWake]);
+	assert.deepEqual(focused, ["fresh"]);
 });

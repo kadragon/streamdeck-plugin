@@ -110,9 +110,9 @@ export function createWindowsMetricsSampler(
 	return new WindowsMetricsSampler(reader, intervalMs);
 }
 
-/** One read of the local sources; until it settles, every caller shares it whatever its age. */
+/** A queued sample has no start time until the previous providers have stopped. */
 type CachedSample = {
-	readonly startedAt: number;
+	startedAt?: number;
 	settled: boolean;
 	readonly promise: Promise<SystemMetrics>;
 };
@@ -132,21 +132,31 @@ class WindowsMetricsSampler {
 	 * constructor interval. A configurable refresh rate has to pass its own value, otherwise a fast
 	 * ticker would keep re-rendering a sample the cache still considers fresh.
 	 */
-	read(force = false, maxAgeMs?: number): Promise<SystemMetrics> {
+	read(force: boolean | "wake" = false, maxAgeMs?: number): Promise<SystemMetrics> {
 		const maxAge = typeof maxAgeMs === "number" && Number.isFinite(maxAgeMs) && maxAgeMs > 0 ? maxAgeMs : this.#intervalMs;
 		const now = Date.now();
 		const current = this.#sample;
 		if (current !== undefined) {
+			if (current.startedAt === undefined) {
+				return current.promise;
+			}
 			const age = now - current.startedAt;
-			if (!current.settled || (!force && age >= 0 && age < maxAge)) {
+			if ((!current.settled && force !== "wake") || (current.settled && !force && age >= 0 && age < maxAge)) {
 				return current.promise;
 			}
 		}
 
+		// Only wake invalidates a running sample. Manual requests share it. Queue one successor
+		// behind a running sample, even if that sample fails, without overlapping commands.
+		const previous = current && !current.settled ? current.promise : undefined;
+		const start = () => {
+			sample.startedAt = Date.now();
+			return this.#reader();
+		};
 		const sample: CachedSample = {
-			startedAt: now,
+			startedAt: previous ? undefined : now,
 			settled: false,
-			promise: this.#reader().finally(() => {
+			promise: (previous ? previous.then(start, start) : this.#reader()).finally(() => {
 				sample.settled = true;
 			})
 		};

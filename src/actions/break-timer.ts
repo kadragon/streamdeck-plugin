@@ -55,7 +55,10 @@ export class BreakTimer extends SingletonAction<BreakTimerSettings> {
 		if (ev.action.isKey()) {
 			// The face carries all the text, so the native title would only overlap it.
 			await ev.action.setTitle("").catch((err) => streamDeck.logger.error("break timer title update failed", err));
-			await this.#render(ev.action);
+			// Reappearing with the same context creates a new SDK action object.
+			if ([...this.actions].includes(ev.action)) {
+				await this.#render(ev.action);
+			}
 		}
 	}
 
