@@ -85,13 +85,14 @@ export class BreakTimer extends SingletonAction<BreakTimerSettings> {
 
 	override async onKeyDown(ev: KeyDownEvent<BreakTimerSettings>): Promise<void> {
 		const cycle = this.#cycle(ev.action.id);
-		// A press commits the latest edit before starting the timer it would otherwise reset.
+		const now = Date.now();
+		// Commit edits before starting, but let a running key pause while the edit settles.
 		const pending = this.#pendingIntervals.get(ev.action.id);
-		if (pending !== undefined) {
+		if (pending !== undefined && cycle.view(now).phase !== "running") {
 			this.#cancelPendingInterval(ev.action.id);
 			cycle.applyInterval(pending.intervalMinutes);
 		}
-		cycle.press(Date.now());
+		cycle.press(now);
 		await this.#render(ev.action);
 	}
 
