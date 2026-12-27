@@ -1011,12 +1011,21 @@ test("Claude burn estimates ignore history that advanced after the snapshot was 
 			JSON.stringify({ updated_at, seven_day: { used_percentage } });
 		const snapshot = record("2026-12-01T12:00:00Z", 20);
 		await fs.writeFile(path.join(directory, "claude.json"), snapshot);
-		await fs.writeFile(path.join(directory, "claude-history.jsonl"), [
-			record("2026-12-01T11:00:00Z", 10), snapshot, record("2026-12-01T12:00:01Z", 50)
-		].join("\n"));
+		for (const appendedAt of ["2026-12-01T12:00:01Z", "2026-12-01T12:00:00Z"]) {
+			await fs.writeFile(path.join(directory, "claude-history.jsonl"), [
+				record("2026-12-01T11:00:00Z", 10), snapshot, record(appendedAt, 50)
+			].join("\n"));
 
-		const reading = await readClaudeUsage(directory);
-		assert.equal(projectExhaustion(reading, reading.observedAt)?.percentPerHour, 10);
+			const reading = await readClaudeUsage(directory);
+			assert.equal(projectExhaustion(reading, reading.observedAt)?.percentPerHour, 10);
+		}
+
+		// A drop before the snapshot within the same second still marks a reset.
+		await fs.writeFile(path.join(directory, "claude-history.jsonl"), [
+			record("2026-12-01T11:00:00Z", 10), record("2026-12-01T12:00:00Z", 50), snapshot
+		].join("\n"));
+		const reset = await readClaudeUsage(directory);
+		assert.equal(projectExhaustion(reset, reset.observedAt), undefined);
 	} finally {
 		await fs.rm(directory, { recursive: true, force: true });
 	}
