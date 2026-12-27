@@ -21,6 +21,7 @@ export class HcAgentStatus extends SingletonAction<HcSettings> {
 	readonly #modes = new Map<string, HcDisplayMode>();
 	#ticker?: NodeJS.Timeout;
 	#refreshing?: Promise<void>;
+	#revision = 0;
 	readonly #focus: HcFocusCycle;
 	#reading?: HcAgentStatusReading;
 
@@ -49,6 +50,7 @@ export class HcAgentStatus extends SingletonAction<HcSettings> {
 		this.#modes.delete(event.action.id);
 		if ([...this.actions].length === 0) {
 			this.#focus.cancelPending();
+			this.#invalidatePoll();
 			clearInterval(this.#ticker);
 			this.#ticker = undefined;
 		}
@@ -69,22 +71,39 @@ export class HcAgentStatus extends SingletonAction<HcSettings> {
 		});
 	}
 
-	async refreshAll(): Promise<void> {
+	#invalidatePoll(): void {
+		this.#revision++;
+		this.#refreshing = undefined;
+		this.#reading = undefined;
+	}
+
+	async refreshAll(options: { force?: boolean } = {}): Promise<void> {
+		if (options.force) {
+			this.#invalidatePoll();
+		}
 		if ([...this.actions].length === 0) {
 			return;
 		}
-		this.#refreshing ??= this.#refresh().finally(() => {
-			this.#refreshing = undefined;
+		const revision = this.#revision;
+		this.#refreshing ??= this.#refresh(revision).finally(() => {
+			if (revision === this.#revision) {
+				this.#refreshing = undefined;
+			}
 		});
 		await this.#refreshing;
 	}
 
-	async #refresh(): Promise<void> {
-		this.#reading = await this.readStatus().catch((error: NodeJS.ErrnoException) => {
+	async #refresh(revision: number): Promise<void> {
+		const reading = await this.readStatus().catch((error: NodeJS.ErrnoException) => {
 			// Do not log subprocess output, which can include terminal metadata.
 			streamDeck.logger.debug("HC terminal list unavailable", error.code ?? error.name);
 			return undefined;
 		});
+		// A command launched before sleep or disconnect may finish after its replacement.
+		if (revision !== this.#revision) {
+			return;
+		}
+		this.#reading = reading;
 		const results = await Promise.allSettled([...this.actions].map((visible) => (
 			visible.isKey() ? visible.setImage(this.#image(visible.id)) : undefined
 		)));
@@ -99,6 +118,8 @@ export class HcAgentStatus extends SingletonAction<HcSettings> {
 		// A tick already in flight read `hc ls` before this press; wait for it, then read again.
 		await this.#refreshing?.catch(() => undefined);
 		await this.refreshAll();
+		// Wake may have superseded the press's read while it was in flight.
+		await this.#refreshing;
 		// With no key left, refreshAll() skipped the read and the cached list may be stale.
 		if ([...this.actions].length === 0) {
 			return undefined;
