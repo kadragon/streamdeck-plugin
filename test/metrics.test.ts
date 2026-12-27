@@ -298,3 +298,31 @@ test("a pre-sleep refresh cannot paint its reading during the wake refresh", asy
 	assert.equal(faces.length, 1);
 	assert.match(faces[0], />91%</);
 });
+
+test("wake while hidden invalidates the Windows cache without sampling until a key returns", async (t) => {
+	t.mock.timers.enable({ apis: ["Date", "setInterval"], now: 0 });
+	let calls = 0;
+	const sampler = createWindowsMetricsSampler(async () => ({ gpus: [], disks: [], cpuUsagePercent: ++calls }));
+	t.mock.method(Object.getPrototypeOf(sampler), "read", sampler.read.bind(sampler));
+	const action = new SystemMonitor();
+	const faces: string[] = [];
+	const key = {
+		id: "cpu", isKey: () => true, setTitle: async () => {},
+		setImage: async (image: string) => { faces.push(decodeURIComponent(image)); }
+	};
+	const visible = [key];
+	Object.defineProperty(action, "actions", { value: visible });
+	const show = () => action.onWillAppear({
+		action: key, payload: { settings: { refreshSeconds: "120" } }
+	} as unknown as WillAppearEvent);
+	await show();
+	visible.pop();
+	action.onWillDisappear({ action: key } as unknown as WillDisappearEvent);
+	t.mock.timers.tick(60_000);
+	await action.refreshAll({ force: true });
+	assert.equal(calls, 1);
+	visible.push(key);
+	await show();
+	assert.equal(calls, 2);
+	assert.match(faces.at(-1)!, />2%</);
+});
