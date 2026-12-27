@@ -185,7 +185,7 @@ export class SystemMonitor extends SingletonAction<SystemMonitorSettings> {
 		const snapshots = visible.map((target) => ({
 			target,
 			settings: this.#settings.get(target.id) ?? {},
-			revision: this.#settingsRevision.get(target.id) ?? 0
+			revision: options.force ? this.#nextRevision(target.id) : this.#settingsRevision.get(target.id) ?? 0
 		}));
 
 		let metrics: SystemMetrics | undefined;
@@ -327,8 +327,12 @@ export class SystemMonitor extends SingletonAction<SystemMonitorSettings> {
 	}
 
 	#setSettings(actionId: string, settings: SystemMonitorSettings): number {
-		const revision = (this.#settingsRevision.get(actionId) ?? 0) + 1;
 		this.#settings.set(actionId, settings);
+		return this.#nextRevision(actionId);
+	}
+
+	#nextRevision(actionId: string): number {
+		const revision = (this.#settingsRevision.get(actionId) ?? 0) + 1;
 		this.#settingsRevision.set(actionId, revision);
 		return revision;
 	}

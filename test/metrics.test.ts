@@ -252,3 +252,49 @@ test("a clock rollback invalidates a settled Windows sample but still shares the
 	assert.equal(first.cpuUsagePercent, 2);
 	assert.equal(first, second);
 });
+
+test("a forced wake sample follows a pending read and shares the retry", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: 0 });
+	const pending = Promise.withResolvers<SystemMetrics>();
+	let calls = 0;
+	const sampler = createWindowsMetricsSampler(async () => {
+		if (++calls === 1) {
+			return pending.promise;
+		}
+		return { gpus: [], disks: [], cpuUsagePercent: 91 };
+	});
+	const tick = sampler.read();
+	t.mock.timers.tick(3_600_000);
+	const wake = sampler.read(true);
+	const dial = sampler.read(true);
+	assert.equal(calls, 1);
+	pending.resolve({ gpus: [], disks: [], cpuUsagePercent: 3 });
+	await tick;
+	assert.equal((await wake).cpuUsagePercent, 91);
+	assert.equal(await dial, await wake);
+	assert.equal(await sampler.read(), await wake);
+	assert.equal(calls, 2);
+});
+
+test("a pre-sleep refresh cannot paint its reading during the wake refresh", async (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const pending = Promise.withResolvers<SystemMetrics>();
+	const wake = Promise.withResolvers<SystemMetrics>();
+	t.mock.method(Object.getPrototypeOf(createWindowsMetricsSampler()), "read",
+		(force: boolean) => force ? wake.promise : pending.promise);
+	const action = new SystemMonitor();
+	const faces: string[] = [];
+	const key = {
+		id: "cpu", isKey: () => true, setTitle: async () => {},
+		setImage: async (image: string) => { faces.push(decodeURIComponent(image)); }
+	};
+	Object.defineProperty(action, "actions", { value: [key] });
+	const before = action.onWillAppear({ action: key, payload: { settings: {} } } as unknown as WillAppearEvent);
+	const after = action.refreshAll({ force: true });
+	pending.resolve({ gpus: [], disks: [], cpuUsagePercent: 3 });
+	await before;
+	wake.resolve({ gpus: [], disks: [], cpuUsagePercent: 91 });
+	await after;
+	assert.equal(faces.length, 1);
+	assert.match(faces[0], />91%</);
+});

@@ -110,9 +110,9 @@ export function createWindowsMetricsSampler(
 	return new WindowsMetricsSampler(reader, intervalMs);
 }
 
-/** One read of the local sources; until it settles, every caller shares it whatever its age. */
+/** A queued sample has no start time until the previous providers have stopped. */
 type CachedSample = {
-	readonly startedAt: number;
+	startedAt?: number;
 	settled: boolean;
 	readonly promise: Promise<SystemMetrics>;
 };
@@ -137,16 +137,26 @@ class WindowsMetricsSampler {
 		const now = Date.now();
 		const current = this.#sample;
 		if (current !== undefined) {
+			if (current.startedAt === undefined) {
+				return current.promise;
+			}
 			const age = now - current.startedAt;
-			if (!current.settled || (!force && age >= 0 && age < maxAge)) {
+			if (!force && (!current.settled || (age >= 0 && age < maxAge))) {
 				return current.promise;
 			}
 		}
 
+		// A forced refresh needs data collected after the request. Queue one successor
+		// behind a running sample, even if that sample fails, without overlapping commands.
+		const previous = current && !current.settled ? current.promise : undefined;
+		const start = () => {
+			sample.startedAt = Date.now();
+			return this.#reader();
+		};
 		const sample: CachedSample = {
-			startedAt: now,
+			startedAt: previous ? undefined : now,
 			settled: false,
-			promise: this.#reader().finally(() => {
+			promise: (previous ? previous.then(start, start) : this.#reader()).finally(() => {
 				sample.settled = true;
 			})
 		};
