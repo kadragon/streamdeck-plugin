@@ -159,7 +159,7 @@ type Found = Map<string, { repository: string; number: number }>;
 async function searchPulls(get: Get, filter: string): Promise<{ found: Found; complete: boolean }> {
 	const found: Found = new Map();
 	let received = 0;
-	let firstTotal: number | undefined;
+	const totals = new Set<number | undefined>();
 	for (let page = 1; page <= MAX_PAGES; page += 1) {
 		const { status, body, total } = await get(`/repos/issues/search?type=pulls&state=open&${filter}=true&limit=${PAGE_SIZE}&page=${page}`);
 		if (status !== 200) {
@@ -175,9 +175,9 @@ async function searchPulls(get: Get, filter: string): Promise<{ found: Found; co
 			}
 		}
 		received += body.length;
-		firstTotal ??= total;
+		totals.add(total);
 		if (body.length === 0 || (total !== undefined && received >= total)) {
-			return { found, complete: total === firstTotal && found.size === (total ?? received) };
+			return { found, complete: totals.size === 1 && found.size === (total ?? received) };
 		}
 	}
 	return { found, complete: false };

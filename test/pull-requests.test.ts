@@ -204,18 +204,22 @@ test("Forgejo results that are cut or unreadable are marked as incomplete", asyn
 	assert.ok(stateless.ok && stateless.problem !== undefined, "a status without a state is not a commit without CI");
 
 	// A pull request opened or closed between two pages moves the others across the page boundary.
-	for (const [first, second] of [[51, 51], [51, 50]]) {
-		const before = api(many.slice(0, 50));
-		const moved = await forgejo(context, (path) => {
-			const reply = before(path.replace("page=2", "page=1"))!;
-			const page = new URL(path, FORGEJO).searchParams.get("page");
-			return page === null || path.includes("review_requested") ? { ...reply, headers: page === null ? reply.headers : { "x-total-count": 50 } }
-				: page === "1" ? { ...reply, headers: { "x-total-count": first } }
-				: { headers: { "x-total-count": second }, body: (reply.body as unknown[]).slice(-1) };
+	const pages = async (...answers: { total: number; from: number; to: number }[]) => {
+		const server = await forgejo(context, (path) => {
+			const page = /created=true.*&page=(\d)/.exec(path)?.[1];
+			if (page === undefined) {
+				return api(many)(path);
+			}
+			const { total, from, to } = answers[Number(page) - 1]!;
+			return { headers: { "x-total-count": total }, body: (api(many.slice(from, to))(path.replace(`&page=${page}`, "&page=1"))!).body };
 		});
-		const result = await moved.read();
-		assert.ok(result.ok && result.problem !== undefined, `${first} ${second}`);
-	}
+		const result = await server.read();
+		return result.ok && result.problem === undefined;
+	};
+	assert.equal(await pages({ total: 51, from: 0, to: 50 }, { total: 51, from: 50, to: 51 }), true);
+	assert.equal(await pages({ total: 51, from: 0, to: 50 }, { total: 51, from: 49, to: 50 }), false, "a repeated entry hides another one");
+	assert.equal(await pages({ total: 51, from: 0, to: 50 }, { total: 50, from: 50, to: 50 }), false, "the total fell");
+	assert.equal(await pages({ total: 101, from: 0, to: 50 }, { total: 102, from: 50, to: 100 }, { total: 101, from: 100, to: 101 }), false, "the total moved and returned");
 
 	// Without a total only an empty page proves the end.
 	const uncounted = await forgejo(context, (path) => ({ ...routes(path), headers: {} }));
