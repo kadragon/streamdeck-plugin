@@ -47,7 +47,8 @@
 			};
 			document.addEventListener("input", (event) => urlField(event) && event.stopPropagation(), { capture: true });
 			document.addEventListener("focusout", commit);
-			document.addEventListener("keydown", (event) => event.key === "Enter" && commit(event));
+			// The Enter that ends an IME composition does not finish the URL.
+			document.addEventListener("keydown", (event) => event.key === "Enter" && !event.isComposing && commit(event));
 		</script>
 	</body>
 </html>
