@@ -160,8 +160,8 @@ an entry with an unreadable date or rule, an unknown time zone or an `RDATE` (wh
 the content as incomplete. The library's warnings quote event content and are therefore muted.
 
 The events of all calendars of a key are merged before one is chosen. Copies of an event in several calendars
-share its UID and original start and count once; the copy in an up-to-date calendar wins, because the event may
-have moved since the other was read.
+share its UID and original start. A copy in a calendar that is not up to date is dropped when an up-to-date one has
+the event as well, because it may have moved since. Between up-to-date copies the usual choice decides.
 
 | Situation | Key |
 |-----------|-----|

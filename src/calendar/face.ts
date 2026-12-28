@@ -56,16 +56,16 @@ function isCurrent({ content, old, failed }: CalendarReading): boolean {
 	return content !== undefined && !old && !failed;
 }
 
-/** Events of all calendars, each once. The copy in a current calendar wins, since the event may have moved. */
+/**
+ * Events of all calendars, without the outdated copies of an event that a current calendar has as well:
+ * it may have moved since. Copies in current calendars all stay, since nothing tells which one lags, and
+ * dropping the right one could hide the event. Only one event is ever shown.
+ */
 function mergeEvents(readings: CalendarReading[]): CalendarEvent[] {
-	const events = new Map<string, CalendarEvent>();
-	const currentFirst = [...readings].sort((a, b) => Number(isCurrent(b)) - Number(isCurrent(a)));
-	for (const event of currentFirst.flatMap(({ content }) => content?.events ?? [])) {
-		if (!events.has(event.id)) {
-			events.set(event.id, event);
-		}
-	}
-	return [...events.values()];
+	const eventsOf = (some: CalendarReading[]) => some.flatMap(({ content }) => content?.events ?? []);
+	const current = eventsOf(readings.filter(isCurrent));
+	const known = new Set(current.map(({ id }) => id));
+	return [...current, ...eventsOf(readings.filter((reading) => !isCurrent(reading))).filter(({ id }) => !known.has(id))];
 }
 
 /**

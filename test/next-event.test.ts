@@ -184,6 +184,10 @@ test("several calendars share one face, and only all of them together prove a fr
 	const before = reading([event("Sync", "10:00", "11:00", "sync")], { failed: true });
 	const moved = reading([event("Sync", "15:00", "16:00", "sync")]);
 	assert.equal(face(before, moved, later), "Later (old)");
+	// Of two current copies either may lag behind, so neither may hide the event of today.
+	const tomorrow = reading([{ ...event("Sync", "10:00", "11:00", "sync"), start: at("10:00", 12), end: at("11:00", 12) }]);
+	assert.equal(face(tomorrow, moved), "Sync");
+	assert.equal(face(moved, tomorrow), "Sync");
 });
 
 test("copies of an event are recognised by UID and occurrence, others stay apart", () => {
