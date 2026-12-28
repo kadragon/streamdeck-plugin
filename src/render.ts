@@ -2,6 +2,7 @@ import type { BreakTimerView } from "./break-timer/state";
 import type { CalendarFace } from "./calendar/face";
 import type { HcAgentStatusReading, HcDisplayMode } from "./hc/status";
 import { isPlausibleReading, normalizeDiskDrive, SYSTEM_METRIC_UNITS, type SystemMetricKind, type SystemMetricUnit } from "./metrics/types";
+import type { PullFace } from "./pulls/face";
 import type { ServiceRow } from "./services/status";
 import type { UsageSource } from "./usage/types";
 
@@ -287,6 +288,31 @@ ${face.old ? `<circle cx="129" cy="21" r="6" fill="${STALE_COLOR}"/>` : ""}
 ${title.join("\n")}
 <text x="72" y="134" fill="${accent}" font-size="${fitFontSize(1, 25, 18, textWidthRatio([...face.detail]))}" opacity="${opacity}" ${TABULAR_DIGITS}>${face.detail}</text>
 </g>`);
+}
+
+/** Builds the pull requests key: how many are open and, below, how many of them have failed or running CI. */
+export function renderPullRequests(face: PullFace): string {
+	switch (face.state) {
+		case "setup": return renderNotice("PULLS", "SET UP");
+		case "invalid": return renderNotice("PULLS", "URL?");
+		case "loading": return renderNotice("PULLS", "...");
+		case "failed": return renderNotice("PULLS", "ERROR", DANGER_COLOR);
+	}
+
+	const { open, failed, running, old } = face;
+	const { accent, background } = failed > 0 ? SERVICE_COLORS.down
+		: running > 0 ? SERVICE_COLORS.slow
+		: { accent: "#8FB0FF", background: SYSTEM_NEUTRAL_BACKGROUND };
+	const lines = [...(failed > 0 ? [`${failed} failed`] : []), ...(running > 0 ? [`${running} running`] : [])];
+	const size = lines.length === 2 ? 52 : 72;
+	const details = lines.map((line, index) => `<text x="72" y="${132 - (lines.length - 1 - index) * 27}" fill="${accent}" font-size="25">${line}</text>`);
+
+	return keyImage(background, `<g font-family="${KEY_FONT_FAMILY}" text-anchor="middle" font-weight="700" opacity="${old ? STALE_OPACITY : 1}">
+<text x="72" y="28" fill="${accent}" font-size="21">PULLS</text>
+<text x="72" y="${lines.length === 2 ? 77 : lines.length === 1 ? 97 : 107}" fill="#F2F4F7" font-size="${fitFontSize(1, size, 30, textWidthRatio([...`${open}`]))}" ${TABULAR_DIGITS}>${open}</text>
+${details.join("\n")}
+</g>
+${old ? `<circle cx="129" cy="21" r="6" fill="${STALE_COLOR}"/>` : ""}`);
 }
 
 /** Breaks text into lines, at spaces unless a word had to be `split`, and ends with an ellipsis when `cut`. */

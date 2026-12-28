@@ -2,6 +2,7 @@ import tls from "node:tls";
 
 import { EnvHttpProxyAgent, fetch as undiciFetch } from "undici";
 
+import { errorCode } from "../error-message";
 import { parseCalendarUrl } from "./address";
 
 /** Covers the whole request, body included; Google builds a large feed on demand. */
@@ -81,21 +82,4 @@ async function readBody(body: AsyncIterable<Uint8Array> | null, maxBytes: number
 		chunks.push(chunk);
 	}
 	return { ok: true, ics: Buffer.concat(chunks).toString("utf8") };
-}
-
-/** Names the innermost error by its code, such as `ENOTFOUND`, and never by its message. */
-function errorCode(err: unknown): string {
-	let reason = "request failed";
-	let current = err;
-	for (let depth = 0; current instanceof Error && depth < 4; depth += 1) {
-		const { code } = current as { code?: unknown };
-		if (current.name === "TimeoutError") {
-			return "timed out";
-		}
-		if (typeof code === "string" && /^[A-Z][A-Z0-9_]*$/.test(code)) {
-			reason = code;
-		}
-		current = current.cause;
-	}
-	return reason;
 }

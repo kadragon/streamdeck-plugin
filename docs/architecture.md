@@ -20,6 +20,7 @@ src/actions/system-metrics.ts  # Windows-only lifecycle, shared refresh interval
 src/actions/hc-agent-status.ts # Visible-key polling and HC status rendering
 src/actions/service-status.ts  # Service settings, visible-key polling, opening the worst service
 src/actions/next-event.ts      # Calendar addresses, visible-key polling, opening the calendar page
+src/actions/pull-requests.ts   # Source settings, visible-key polling, opening a pull request
 src/render.ts                  # Pure SVG key-face rendering and time formatting
 src/metrics/windows.ts         # Local PowerShell/Get-Counter and nvidia-smi reader
 src/metrics/types.ts           # Supported local system metric names
@@ -32,7 +33,14 @@ src/calendar/fetch.ts          # Bounded download of one private iCal address
 src/calendar/events.ts         # Occurrences of a period, expanded by node-ical
 src/calendar/feed.ts           # Shared per-address fetch schedule and last content
 src/calendar/face.ts           # Merge of the calendars, choice of the event to show and the texts of the key
-src/error-message.ts           # Error cause chain flattened for logs
+src/pulls/types.ts             # Pull request, read outcome and source contracts
+src/pulls/settings.ts          # Source settings parsing and list pages
+src/pulls/command.ts           # Child process without a window, bounded, without a throwing error
+src/pulls/github.ts            # GitHub searches through the gh CLI
+src/pulls/forgejo.ts           # Forgejo API reads with the sign-in stored by git
+src/pulls/monitor.ts           # Shared per-source read schedule and last result
+src/pulls/face.ts              # Merge of the sources into the counts of the key
+src/error-message.ts           # Error cause chain flattened, or reduced to a code, for logs
 src/usage/types.ts             # Reading/sample contracts and no-data error
 src/usage/burn-rate.ts         # Reset-aware burn-rate projection
 src/usage/claude.ts            # Claude snapshot/history file reader
@@ -46,6 +54,7 @@ com.kadragon.aiusage.sdPlugin/
   ui/system-monitor.html       # Local system metric selector
   ui/service-status.html       # Service labels, URLs and slow threshold
   ui/next-event.html           # Private iCal addresses, added and removed per key
+  ui/pull-requests.html        # GitHub switch and Forgejo address
   layouts/system-monitor.json  # Stream Deck+ dial feedback layout
   imgs/                        # Checked-in package artwork
   bin/                         # Generated build output; do not edit
@@ -61,6 +70,7 @@ plugin -> actions -> render
                   -> metrics
                   -> services
                   -> calendar
+                  -> pulls
 ```
 
 `src/usage/` must not depend on SDK/UI modules. `src/render.ts` is pure and must not read files or call SDK APIs. `src/plugin.ts` owns SDK connection and lifecycle wiring.
@@ -76,6 +86,8 @@ plugin -> actions -> render
   however many keys show it. The slow threshold is applied per key when rendering.
 - `NextEvent` shares one `CalendarFeeds` across visible keys, so an address is fetched once per interval. The
   remaining time is computed locally on each tick, and an image is sent only when it changed.
+- `PullRequests` shares one `PullMonitor` across visible keys, so GitHub and each Forgejo server are read once per
+  interval. An image is sent only when it changed.
 - Usage readers return `UsageReading`; invalid or missing local data becomes `NoUsageDataError`.
 - `renderKey` accepts a `KeyFace` and returns an SVG data URI; user-controlled caption text is escaped.
 - The Property Inspector sends settings through Stream Deck events; the ticker uses the latest event payload rather than polling IPC.
@@ -99,9 +111,10 @@ https://chatgpt.com/backend-api/wham/usage`, the same request the Codex CLI poll
 user's own local credentials from `~/.codex/auth.json`. The endpoint supplies the current percentage and
 reset time, the rollouts supply the burn-rate history, and any endpoint failure (expired token, non-200,
 network error) falls back to the rollout-only reading. The only other network calls are the
-service checks and the calendar download described below. `npm run check:principles` enforces that:
-`src/usage/codex-api.ts`, `src/services/check.ts` and `src/calendar/fetch.ts` are the only source files allowed
-to open a network client, and only the first may hold the OAuth bearer token. The fallback is no
+service checks, the calendar download and the Forgejo reads described below. `npm run check:principles` enforces that:
+`src/usage/codex-api.ts`, `src/services/check.ts`, `src/calendar/fetch.ts` and `src/pulls/forgejo.ts` are the only
+source files allowed to open a network client. Only the first may hold the OAuth bearer token and only the last the
+Forgejo credential. The fallback is no
 longer silent — the reader hands the reason (`no-credentials`, `http-error`, `network-error`,
 `unreadable-body`, `invalid-body`) back to `src/actions/weekly-limit.ts`, which logs it through the
 SDK logger once per live attempt, so `src/usage/` still imports nothing from `@elgato/streamdeck`.
@@ -176,6 +189,45 @@ the event as well, because it may have moved since. Between up-to-date copies th
 | Otherwise nothing to show and any address invalid | `URL?` |
 
 "Today" is the machine's local calendar day. All-day and cancelled events are left out.
+
+Pull Requests counts the open pull requests that wait for the user, each once:
+
+| Source | Counted |
+|--------|---------|
+| GitHub | Authored by the user, waiting for a review by the user or one of the user's teams, or opened by anyone in a repository the user owns |
+| Forgejo | Authored by the user or waiting for the user's review |
+
+Pull requests in archived repositories are left out. So are drafts, the user's own included: a draft asks nobody
+for anything until it is marked ready, so its failing CI is no reason to turn the key red.
+
+GitHub is read by the installed `gh` CLI with one GraphQL request, so the plugin never sees a GitHub token. Each of its
+three searches returns at most 100 pull requests; more than that counts as an incomplete answer.
+
+Forgejo is one server whose https address is entered in the Property Inspector; a path such as `/forgejo` is kept.
+`src/pulls/forgejo.ts` runs `git-credential-wincred.exe get` from `git --exec-path` for exactly that host. That helper
+only reads the Windows credential store. `git credential fill` is not used because it can open a prompt, and for lack
+of an equivalent, Forgejo is not supported on macOS. The stored value goes into a Basic `Authorization` header, which
+Forgejo accepts for passwords and tokens alike. It is read anew for every read, stays in local variables, and is never logged
+or passed as an argument. All requests are GETs, and a redirect counts as a failure, so the header reaches no other
+host. Two searches of up to 150 entries each are followed by two requests per pull request, for its head commit and
+draft state and for the commit's combined status. `warning` counts as passed. The same kind of `EnvHttpProxyAgent` as for the
+service checks applies the proxy variables, `allowH2: false` and the operating system's certificates.
+
+Each source is read every two minutes while a key showing it is visible, and at once on wake. The first two failures in
+a row are retried after 30 seconds. A `gh` or `git` command may take 20 seconds, the Forgejo requests of one read 30
+seconds together. The last result of a failing source is used for up to an hour.
+
+| Situation | Key |
+|-----------|-----|
+| Pull requests are waiting | Their number, and how many have failed or running CI. Red with a failure, otherwise amber while CI runs |
+| The same, but a source failed, answered incompletely, has not answered yet (at first or after a wake) or has an invalid address, or its result is older than four minutes | The known pull requests, dimmed and with an amber dot |
+| Nothing is waiting, and every source has just said so completely | `0` |
+| Nothing to show and a source failed or answered incompletely | `ERROR` |
+| Otherwise nothing to show and a source has no current answer yet | `...` |
+| Otherwise nothing to show and the Forgejo address is invalid | `URL?` |
+
+Logs name the source and the kind of failure, with `not signed in` apart from all others, and never a host, repository,
+title or message of `gh`, `git` or the server.
 
 The shell wrapper creates the Claude files from status-line stdin and forwards the original payload to the configured status-line program.
 
