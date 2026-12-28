@@ -128,7 +128,7 @@ async function forgejo(context: TestContext, routes: (path: string) => Reply | u
 	};
 }
 
-type FakePull = { number: number; state?: string; draft?: boolean; archived?: boolean; pullStatus?: number; statusCode?: number; checks?: number };
+type FakePull = { number: number; state?: string; draft?: boolean; archived?: boolean; pullStatus?: number; statusCode?: number; checks?: number; listed?: number };
 
 /** Routes of a server on which `created` and `requested` are the results of the two searches. */
 function api(created: FakePull[], requested: FakePull[] = [], pageSize = 50) {
@@ -146,7 +146,7 @@ function api(created: FakePull[], requested: FakePull[] = [], pageSize = 50) {
 		const number = Number(/\/pulls\/(\d+)$/.exec(pathname)?.[1] ?? /\/commits\/0*(\d+)\/status$/.exec(pathname)?.[1]);
 		const hit = all.find((entry) => entry.number === number)!;
 		return pathname.includes("/commits/")
-			? { status: hit.statusCode, headers: { "x-total-count": hit.checks ?? 1 }, body: { state: hit.state ?? "" } }
+			? { status: hit.statusCode, headers: hit.state ? { "x-total-count": hit.checks ?? 1 } : {}, body: { state: hit.state ?? "", statuses: hit.state ? Array.from({ length: hit.listed ?? 1 }, () => ({})) : null } }
 			: { status: hit.pullStatus, body: { state: "open", draft: hit.draft ?? false, head: { sha: String(number).padStart(40, "0") }, base: { repo: { archived: hit.archived ?? false } } } };
 	};
 }
@@ -193,14 +193,31 @@ test("Forgejo results that are cut or unreadable are marked as incomplete", asyn
 	const cut = await (await forgejo(context, api(many, [], 20))).read();
 	assert.ok(cut.ok && cut.pulls.length === 60 && cut.problem !== undefined);
 
-	for (const broken of [{ pullStatus: 404 }, { statusCode: 500 }, { state: "new-state" }, { state: "success", checks: 80 }]) {
+	for (const broken of [{ pullStatus: 404 }, { statusCode: 500 }, { state: "new-state" }, { state: "success", checks: 80, listed: 50 }, { state: "success", checks: 40, listed: 30 }]) {
 		const result = await (await forgejo(context, api([{ number: 1, ...broken }]))).read();
 		assert.deepEqual(states(result), ["1 none"]);
 		assert.ok(result.ok && result.problem !== undefined, JSON.stringify(broken));
 	}
 
-	// Without a total only an empty page proves the end.
 	const routes = api([{ number: 1, state: "success" }]);
+	const stateless = await (await forgejo(context, (path) => path.includes("/commits/") ? { body: {} } : routes(path))).read();
+	assert.ok(stateless.ok && stateless.problem !== undefined, "a status without a state is not a commit without CI");
+
+	// A pull request opened or closed between two pages moves the others across the page boundary.
+	for (const [first, second] of [[51, 51], [51, 50]]) {
+		const before = api(many.slice(0, 50));
+		const moved = await forgejo(context, (path) => {
+			const reply = before(path.replace("page=2", "page=1"))!;
+			const page = new URL(path, FORGEJO).searchParams.get("page");
+			return page === null || path.includes("review_requested") ? { ...reply, headers: page === null ? reply.headers : { "x-total-count": 50 } }
+				: page === "1" ? { ...reply, headers: { "x-total-count": first } }
+				: { headers: { "x-total-count": second }, body: (reply.body as unknown[]).slice(-1) };
+		});
+		const result = await moved.read();
+		assert.ok(result.ok && result.problem !== undefined, `${first} ${second}`);
+	}
+
+	// Without a total only an empty page proves the end.
 	const uncounted = await forgejo(context, (path) => ({ ...routes(path), headers: {} }));
 	const result = await uncounted.read();
 	assert.ok(result.ok && result.pulls.length === 1 && result.problem === undefined);
@@ -222,6 +239,7 @@ test("Forgejo failures tell a missing sign-in apart, follow no redirect and end 
 	assert.deepEqual(await reason({ status: 302, headers: { location: "/elsewhere" } }), { reason: "HTTP 302", requests: 1 });
 	assert.equal((await reason({ status: 503 })).reason, "HTTP 503");
 	assert.equal((await reason({ body: { message: "no list" } })).reason, "the answer is not a list of pull requests");
+	assert.equal((await reason({ body: ["x".repeat(2000)] }, { maxBytes: 1000 })).reason, "an answer is larger than 1000 bytes");
 	assert.equal((await reason(undefined, { timeoutMs: 100 })).reason, "timed out");
 	assert.equal((await reason({}, { platform: "darwin" })).requests, 0);
 

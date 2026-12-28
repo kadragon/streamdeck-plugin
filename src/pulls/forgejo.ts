@@ -3,12 +3,16 @@ import tls from "node:tls";
 import { EnvHttpProxyAgent, fetch as undiciFetch } from "undici";
 
 import { errorCode } from "../error-message";
+import { readText } from "../response-body";
 import { runCommand, type RunCommand } from "./command";
 import { parseForgejoUrl } from "./settings";
 import { NOT_SIGNED_IN, type CiState, type PullRead, type PullRequest } from "./types";
 
 /** Covers all requests of one read together. */
 const READ_TIMEOUT_MS = 30_000;
+
+/** Decompressed size of one answer, far above a page of `PAGE_SIZE` entries. */
+const MAX_ANSWER_BYTES = 5 * 1024 * 1024;
 
 const PAGE_SIZE = 50;
 const MAX_PAGES = 3;
@@ -28,7 +32,7 @@ const CI_STATES: Record<string, CiState> = {
 };
 
 /** What tests replace: the commands, the transport and the limits. */
-export type ForgejoOptions = { run?: RunCommand; fetchImpl?: typeof undiciFetch; timeoutMs?: number; platform?: NodeJS.Platform };
+export type ForgejoOptions = { run?: RunCommand; fetchImpl?: typeof undiciFetch; timeoutMs?: number; maxBytes?: number; platform?: NodeJS.Platform };
 
 /** One answer of the API. `total` is the number of entries on all pages, if the server says so. */
 type Answer = { status: number; body: any; total?: number };
@@ -58,7 +62,7 @@ function sharedAgent(): EnvHttpProxyAgent {
  * length of one read and leaves the process only as a header to the host git stored it for.
  */
 export async function readForgejo(base: string, options: ForgejoOptions = {}): Promise<PullRead> {
-	const { run = runCommand, fetchImpl = undiciFetch, timeoutMs = READ_TIMEOUT_MS, platform = process.platform } = options;
+	const { run = runCommand, fetchImpl = undiciFetch, timeoutMs = READ_TIMEOUT_MS, maxBytes = MAX_ANSWER_BYTES, platform = process.platform } = options;
 	const address = parseForgejoUrl(base);
 	if (address === undefined) {
 		return { ok: false, reason: "the address is not an https URL" };
@@ -84,7 +88,11 @@ export async function readForgejo(base: string, options: ForgejoOptions = {}): P
 				return { status: response.status, body: undefined };
 			}
 			const total = response.headers.get("x-total-count");
-			return { status: 200, body: parseJson(await response.text()), total: total === null ? undefined : Number(total) };
+			const text = await readText(response.body, maxBytes);
+			if (text === undefined) {
+				throw new ReadError(`an answer is larger than ${maxBytes} bytes`);
+			}
+			return { status: 200, body: parseJson(text), total: total === null ? undefined : Number(total) };
 		});
 	} catch (err) {
 		return { ok: false, reason: err instanceof ReadError ? err.message : errorCode(err) };
@@ -119,27 +127,19 @@ async function storedAuthorization(host: string, run: RunCommand, platform: Node
 }
 
 async function readWaiting(address: string, get: Get): Promise<PullRead> {
-	const found = new Map<string, { path: string; url: string }>();
-	let complete = true;
-	for (const filter of ["created", "review_requested"]) {
-		const search = await searchPulls(get, filter);
-		complete &&= search.complete;
-		for (const item of search.items) {
-			const { owner, name } = item?.repository ?? {};
-			if (!isPathSegment(owner) || !isPathSegment(name) || !Number.isInteger(item.number)) {
-				complete = false;
-				continue;
-			}
-			// Built here rather than taken from the answer, so a press can only open the configured server.
-			found.set(`${owner}/${name}/${item.number}`, { path: `/repos/${owner}/${name}`, url: `${address}/${owner}/${name}/pulls/${item.number}` });
-		}
-	}
+	const created = await searchPulls(get, "created");
+	const requested = await searchPulls(get, "review_requested");
+	const entries = [...new Map([...created.found, ...requested.found]).values()];
+	let complete = created.complete && requested.complete;
 
 	const pulls: PullRequest[] = [];
-	const entries = [...found.values()];
 	for (let start = 0; start < entries.length; start += PARALLEL_LOOKUPS) {
 		const lookups = entries.slice(start, start + PARALLEL_LOOKUPS)
-			.map(async ({ path, url }) => ({ url, ci: await readCi(get, path, url.slice(url.lastIndexOf("/") + 1)) }));
+			.map(async ({ repository, number }) => ({
+				// Built here rather than taken from the answer, so a press can only open the configured server.
+				url: `${address}/${repository}/pulls/${number}`,
+				ci: await readCi(get, `/repos/${repository}`, number)
+			}));
 		for (const { url, ci } of await Promise.all(lookups)) {
 			complete &&= ci !== undefined;
 			if (ci !== "not waiting") {
@@ -150,9 +150,16 @@ async function readWaiting(address: string, get: Get): Promise<PullRead> {
 	return { ok: true, pulls, problem: complete ? undefined : "some pull requests could not be read" };
 }
 
-/** Collects the pages of one search. It is `complete` only when the server confirms that nothing is missing. */
-async function searchPulls(get: Get, filter: string): Promise<{ items: any[]; complete: boolean }> {
-	const items: any[] = [];
+type Found = Map<string, { repository: string; number: number }>;
+
+/**
+ * Collects the pages of one search. It is `complete` only when the server confirms that nothing is
+ * missing: entries move between pages when a pull request is opened or closed during the search.
+ */
+async function searchPulls(get: Get, filter: string): Promise<{ found: Found; complete: boolean }> {
+	const found: Found = new Map();
+	let received = 0;
+	let firstTotal: number | undefined;
 	for (let page = 1; page <= MAX_PAGES; page += 1) {
 		const { status, body, total } = await get(`/repos/issues/search?type=pulls&state=open&${filter}=true&limit=${PAGE_SIZE}&page=${page}`);
 		if (status !== 200) {
@@ -161,16 +168,23 @@ async function searchPulls(get: Get, filter: string): Promise<{ items: any[]; co
 		if (!Array.isArray(body)) {
 			throw new ReadError("the answer is not a list of pull requests");
 		}
-		items.push(...body);
-		if (body.length === 0 || (total !== undefined && items.length >= total)) {
-			return { items, complete: total === undefined || items.length >= total };
+		for (const item of body) {
+			const { owner, name } = item?.repository ?? {};
+			if (isPathSegment(owner) && isPathSegment(name) && Number.isInteger(item.number)) {
+				found.set(`${owner}/${name}/${item.number}`, { repository: `${owner}/${name}`, number: item.number });
+			}
+		}
+		received += body.length;
+		firstTotal ??= total;
+		if (body.length === 0 || (total !== undefined && received >= total)) {
+			return { found, complete: total === firstTotal && found.size === (total ?? received) };
 		}
 	}
-	return { items, complete: false };
+	return { found, complete: false };
 }
 
 /** Reads the CI state of one pull request; `undefined` when it cannot be read. */
-async function readCi(get: Get, repository: string, number: string): Promise<CiState | "not waiting" | undefined> {
+async function readCi(get: Get, repository: string, number: number): Promise<CiState | "not waiting" | undefined> {
 	const { body: pull } = await get(`${repository}/pulls/${number}`);
 	if (pull?.draft === true || pull?.base?.repo?.archived === true || pull?.state === "closed") {
 		return "not waiting";
@@ -180,9 +194,9 @@ async function readCi(get: Get, repository: string, number: string): Promise<CiS
 		return undefined;
 	}
 	const { status, body, total } = await get(`${repository}/commits/${sha}/status?limit=${PAGE_SIZE}`);
-	const ci = status === 200 ? CI_STATES[body?.state ?? ""] : undefined;
+	const ci = status === 200 ? CI_STATES[body?.state] : undefined;
 	// The server combines only the statuses of the page, so a failure can be missing from a cut list.
-	return ci !== "failed" && (total ?? 0) > PAGE_SIZE ? undefined : ci;
+	return ci !== "failed" && (total ?? 0) > (body?.statuses?.length ?? 0) ? undefined : ci;
 }
 
 /** Owner and repository names go into a request path, where `..` or a slash would change the target. */

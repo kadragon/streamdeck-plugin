@@ -40,6 +40,7 @@ src/pulls/github.ts            # GitHub searches through the gh CLI
 src/pulls/forgejo.ts           # Forgejo API reads with the sign-in stored by git
 src/pulls/monitor.ts           # Shared per-source read schedule and last result
 src/pulls/face.ts              # Merge of the sources into the counts of the key
+src/response-body.ts           # Response text up to a size limit
 src/error-message.ts           # Error cause chain flattened, or reduced to a code, for logs
 src/usage/types.ts             # Reading/sample contracts and no-data error
 src/usage/burn-rate.ts         # Reset-aware burn-rate projection
@@ -210,7 +211,8 @@ of an equivalent, Forgejo is not supported on macOS. The stored value goes into 
 Forgejo accepts for passwords and tokens alike. It is read anew for every read, stays in local variables, and is never logged
 or passed as an argument. All requests are GETs, and a redirect counts as a failure, so the header reaches no other
 host. Two searches of up to 150 entries each are followed by two requests per pull request, for its head commit and
-draft state and for the commit's combined status. `warning` counts as passed. The same kind of `EnvHttpProxyAgent` as for the
+draft state and for the commit's combined status. `warning` counts as passed. An answer may
+have 5 MB after decompression. The same kind of `EnvHttpProxyAgent` as for the
 service checks applies the proxy variables, `allowH2: false` and the operating system's certificates.
 
 Each source is read every two minutes while a key showing it is visible, and at once on wake. The first two failures in
