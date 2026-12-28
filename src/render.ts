@@ -1,6 +1,7 @@
 import type { BreakTimerView } from "./break-timer/state";
 import type { HcAgentStatusReading, HcDisplayMode } from "./hc/status";
 import { isPlausibleReading, normalizeDiskDrive, SYSTEM_METRIC_UNITS, type SystemMetricKind, type SystemMetricUnit } from "./metrics/types";
+import type { ServiceRow } from "./services/status";
 import type { UsageSource } from "./usage/types";
 
 /** Stream Deck renders key images on a square canvas; 144px matches the @2x key size. */
@@ -209,6 +210,90 @@ export function renderBreakTimerKey(view: BreakTimerView, intervalMs: number): s
 </g>`);
 }
 
+/** Per-state colour of a service row; the words `DOWN` and `...` keep the states apart without colour. */
+const SERVICE_COLORS: Record<ServiceRow["state"], { accent: string; background: string }> = {
+	up: { accent: SYSTEM_GOOD_COLOR, background: SYSTEM_GOOD_BACKGROUND },
+	slow: { accent: SYSTEM_AMBER_COLOR, background: SYSTEM_AMBER_BACKGROUND },
+	down: { accent: "#FFFFFF", background: "#B3262E" },
+	pending: { accent: "#9AA0A8", background: SYSTEM_UNAVAILABLE_BACKGROUND },
+	invalid: { accent: "#9AA0A8", background: SYSTEM_UNAVAILABLE_BACKGROUND }
+};
+
+const SERVICE_ROW_GAP = 4;
+const SERVICE_ROW_PADDING = 8;
+const SERVICE_LABEL_GAP = 6;
+
+/** Smallest label text that stays legible on the 96px keys of a Stream Deck Neo. */
+const SERVICE_LABEL_MIN_SIZE = 17;
+
+/**
+ * Builds the service status key: one coloured band per service, or a set-up hint without any.
+ *
+ * One or two services stack the label over the response time; three put them side by side,
+ * because the shorter bands have no height for two lines of legible text.
+ */
+export function renderServiceStatus(rows: ServiceRow[]): string {
+	if (rows.length === 0) {
+		return keyImage("#0B1220", `<g font-family="${KEY_FONT_FAMILY}" text-anchor="middle" font-weight="700">
+<text x="72" y="66" fill="#9AA0A8" font-size="21">SERVICES</text>
+<text x="72" y="98" fill="#F2F4F7" font-size="30">SET UP</text>
+</g>`);
+	}
+
+	const height = (SIZE - SERVICE_ROW_GAP * (rows.length + 1)) / rows.length;
+	const bands = rows.map((row, index) => renderServiceRow(row, SERVICE_ROW_GAP + index * (height + SERVICE_ROW_GAP), height, rows.length === 3));
+	return keyImage("#0B1220", `<g font-family="${KEY_FONT_FAMILY}" font-weight="700">
+${bands.join("\n")}
+</g>`);
+}
+
+function renderServiceRow(row: ServiceRow, y: number, height: number, sideBySide: boolean): string {
+	const { accent, background } = SERVICE_COLORS[row.state];
+	const value = serviceValue(row);
+	const left = SERVICE_ROW_GAP + SERVICE_ROW_PADDING;
+	const right = SIZE - left;
+	const middle = y + height / 2;
+	// Side by side, the word DOWN is set smaller than a number to leave the label room.
+	const valueSize = sideBySide ? (row.responseMs === undefined ? 20 : 24) : height > SIZE / 2 ? 40 : 32;
+	const valueWidth = sideBySide ? textWidthRatio([...value]) * valueSize + SERVICE_LABEL_GAP : 0;
+	const label = fitServiceLabel(row.label, sideBySide ? 21 : valueSize * 0.7, right - left - valueWidth);
+	const labelY = sideBySide ? middle + 8 : middle - valueSize * 0.25;
+	const valueY = sideBySide ? middle + 8 : middle + valueSize * 0.75;
+	const unit = row.responseMs === undefined || sideBySide ? "" : `<tspan font-size="18"> ms</tspan>`;
+
+	return `<rect x="${SERVICE_ROW_GAP}" y="${round(y)}" width="${SIZE - 2 * SERVICE_ROW_GAP}" height="${round(height)}" rx="8" fill="${background}"/>
+<text x="${left}" y="${round(labelY)}" fill="#F2F4F7" font-size="${label.size}">${escapeText(label.text)}</text>
+<text x="${right}" y="${round(valueY)}" fill="${accent}" font-size="${valueSize}" text-anchor="end" opacity="${row.retrying ? STALE_OPACITY : 1}" ${TABULAR_DIGITS}>${value}${unit}</text>`;
+}
+
+function serviceValue(row: ServiceRow): string {
+	switch (row.state) {
+		case "down": return "DOWN";
+		case "invalid": return "URL?";
+		case "pending": return "...";
+		default: return `${row.responseMs}`;
+	}
+}
+
+/** Shrinks a label to the given width, then cuts what still does not fit at the smallest legible size. */
+function fitServiceLabel(label: string, preferred: number, maxWidth: number): { text: string; size: number } {
+	const characters = [...label];
+	while (characters.length > 1 && textWidthRatio(characters) * SERVICE_LABEL_MIN_SIZE > maxWidth) {
+		characters.pop();
+	}
+	return { text: characters.join(""), size: fitFontSize(1, preferred, SERVICE_LABEL_MIN_SIZE, textWidthRatio(characters), maxWidth) };
+}
+
+/** Rough width of bold text at font size 1. Labels are user text, so narrow, capital and Hangul letters differ too much for one average. */
+function textWidthRatio(characters: string[]): number {
+	return characters.reduce((sum, character) => {
+		if (character >= "\u1100" || /[MWmw]/.test(character)) {
+			return sum + 0.95;
+		}
+		return sum + (/[A-HJ-Z]/.test(character) ? 0.68 : /[Ifijlrt.:/ ]/.test(character) ? 0.38 : CHAR_WIDTH_RATIO);
+	}, 0);
+}
+
 /** Formats a remaining duration as `m:ss`, rounding up so a fresh cycle reads as the full interval. */
 export function formatBreakTimer(remainingMs: number): string {
 	const totalSeconds = Math.max(0, Math.ceil(remainingMs / 1000));
@@ -251,15 +336,15 @@ function renderCaption(caption: string, color: string): string {
 }
 
 /**
- * Scales a font size down until the given number of characters fits within {@link TEXT_MAX_WIDTH}.
+ * Scales a font size down until the given number of characters fits within the available width.
  */
-function fitFontSize(charCount: number, preferred: number, minimum: number, widthRatio = CHAR_WIDTH_RATIO): number {
+function fitFontSize(charCount: number, preferred: number, minimum: number, widthRatio = CHAR_WIDTH_RATIO, maxWidth = TEXT_MAX_WIDTH): number {
 	const width = charCount * widthRatio * preferred;
-	if (width <= TEXT_MAX_WIDTH) {
+	if (width <= maxWidth) {
 		return preferred;
 	}
 
-	return round(Math.max(minimum, (preferred * TEXT_MAX_WIDTH) / width));
+	return round(Math.max(minimum, (preferred * maxWidth) / width));
 }
 
 /**

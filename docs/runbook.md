@@ -70,6 +70,17 @@ Install Herdr Core and make `hc` available on the Stream Deck process's PATH. Te
 requires `herdr-app` on PATH. On Windows, the standard per-user installations of both commands work.
 Run `hc ls --json` to verify the local CLI and see the terminal list the key reads.
 
+### Service Status
+
+Add **Service Status** and enter up to three services in its Property Inspector: a short label and a full
+`http://` or `https://` URL each. **Slow above (ms)** sets when a response counts as slow (200–5000, default
+1000). A key without a URL shows `SET UP`; an entry that is not a full http(s) URL, or that contains a user
+name or password, shows `URL?`.
+
+Each row is green (up), amber (slow) or red (`DOWN`), with the response time in milliseconds. Press the key
+to open the first service that is down, otherwise the slowest slow one, otherwise the first.
+`docs/architecture.md` → *Data Access* lists which HTTP statuses count as up.
+
 ### Verify
 
 - `npm run typecheck` exits 0.
@@ -96,7 +107,7 @@ Run `hc ls --json` to verify the local CLI and see the terminal list the key rea
 ## Tests
 
 The product test suite uses Node's test runner through `tsx`. It covers reader validation, reset-aware
-burn rate, local metric parsing/sampling, no-data rendering, and the harness check. Run `npm test` before
+burn rate, local metric parsing/sampling, service checks against a localhost server, no-data rendering, and the harness check. Run `npm test` before
 changing reader or burn-rate behavior.
 
 ## Harness Operations
@@ -121,6 +132,14 @@ There is no automated publish/deploy workflow. Build and link the local `.sdPlug
 **Cause:** The status-line wrapper has not received a payload with `seven_day.used_percentage`, `jq` is unavailable, or Claude Code runs with a `CLAUDE_CONFIG_DIR` that differs from the key's **Claude directory**.
 
 **Fix:** Run Claude Code once with the wrapper configured; install/verify `jq`; inspect `~/.claude/ai-usage/claude.json`. With `CLAUDE_CONFIG_DIR` set, enter the same value as the key's **Claude directory** and inspect `ai-usage/claude.json` under it.
+
+### Service Status shows `DOWN` but the browser opens the page
+
+**Cause:** The Stream Deck process uses a proxy that cannot reach the host, the URL itself answers 404 or 5xx, or the
+browser uses a proxy script the plugin does not read.
+
+**Fix:** Find `service check failed for` in the plugin log for the reason. For an internal host, add it to `NO_PROXY`
+in the environment Stream Deck starts with, then restart the Stream Deck app.
 
 ### Reading is stale
 

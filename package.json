@@ -1,8 +1,8 @@
 {
     "name": "streamdeck-plugin",
-    "version": "0.11.0",
+    "version": "0.12.0",
     "private": true,
-    "description": "Stream Deck plugin showing AI usage, local Windows system metrics, HC agent status, and a break timer.",
+    "description": "Stream Deck plugin showing AI usage, local Windows system metrics, HC agent status, a break timer, and web service status.",
     "scripts": {
         "test": "tsx --test \"test/**/*.test.ts\"",
         "typecheck": "tsc --noEmit",

@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<script src="sdpi-components.js"></script>
+	</head>
+	<body>
+		<sdpi-item label="Label 1">
+			<sdpi-textfield setting="label1" maxlength="8" placeholder="Short name, about 5 letters"></sdpi-textfield>
+		</sdpi-item>
+		<sdpi-item label="URL 1">
+			<sdpi-textfield setting="url1" placeholder="https://example.com/"></sdpi-textfield>
+		</sdpi-item>
+		<sdpi-item label="Label 2">
+			<sdpi-textfield setting="label2" maxlength="8"></sdpi-textfield>
+		</sdpi-item>
+		<sdpi-item label="URL 2">
+			<sdpi-textfield setting="url2"></sdpi-textfield>
+		</sdpi-item>
+		<sdpi-item label="Label 3">
+			<sdpi-textfield setting="label3" maxlength="8"></sdpi-textfield>
+		</sdpi-item>
+		<sdpi-item label="URL 3">
+			<sdpi-textfield setting="url3"></sdpi-textfield>
+		</sdpi-item>
+		<sdpi-item label="Slow above (ms)">
+			<sdpi-range setting="slowMs" default="1000" min="200" max="5000" step="100" showlabels>
+				<span slot="min">200</span>
+				<span slot="max">5000</span>
+			</sdpi-range>
+		</sdpi-item>
+		<p class="sdpi-info">
+			Enter full http:// or https:// addresses. Each one gets a plain GET about once a minute while
+			the key is visible, without credentials or cookies. Press the key to open the service that is
+			down or slow.
+		</p>
+	</body>
+</html>

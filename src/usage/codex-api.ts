@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { EnvHttpProxyAgent, fetch as undiciFetch } from "undici";
 
+import { describeError } from "../error-message";
 import { pickWeeklyWindow } from "./codex-window";
 import { isUsagePercent, parseResetTimestamp } from "./types";
 
@@ -66,26 +67,6 @@ export type CodexApiFailure =
 	| { kind: "network-error"; message: string }
 	| { kind: "unreadable-body"; message: string }
 	| { kind: "invalid-body" };
-
-/**
- * Flattens an error and its `cause` chain into one line.
- *
- * `undici` reports every transport failure as the same `TypeError: fetch failed` and puts the real
- * reason — DNS, `ECONNREFUSED`, a TLS chain error, or the bundled `http2.connect` breakage — on
- * `cause`. Reporting only the top message would make every network failure read identically, which
- * is the silence this whole diagnostic path exists to end.
- */
-function describeError(err: unknown): string {
-	const parts: string[] = [];
-	let current: unknown = err;
-
-	for (let depth = 0; current !== undefined && current !== null && depth < 4; depth += 1) {
-		parts.push(current instanceof Error ? current.message : String(current));
-		current = current instanceof Error ? (current as { cause?: unknown }).cause : undefined;
-	}
-
-	return parts.join(": ");
-}
 
 /**
  * Options for one Codex usage read, taken whole by both the endpoint client and the reader in front of it.

@@ -18,10 +18,15 @@ src/plugin.ts                  # SDK registration and wake-up refresh
 src/actions/weekly-limit.ts    # Settings, lifecycle, ticker, source selection
 src/actions/system-metrics.ts  # Windows-only lifecycle, shared refresh interval, wake refresh
 src/actions/hc-agent-status.ts # Visible-key polling and HC status rendering
+src/actions/service-status.ts  # Service settings, visible-key polling, opening the worst service
 src/render.ts                  # Pure SVG key-face rendering and time formatting
 src/metrics/windows.ts         # Local PowerShell/Get-Counter and nvidia-smi reader
 src/metrics/types.ts           # Supported local system metric names
 src/hc/status.ts               # Local HC status reader and Herdr terminal focus command
+src/services/check.ts          # Unauthenticated GET of one user-entered URL
+src/services/monitor.ts        # Shared per-URL check schedule and failure counting
+src/services/status.ts         # Service settings parsing, slow/down rows, worst-service choice
+src/error-message.ts           # Error cause chain flattened for logs
 src/usage/types.ts             # Reading/sample contracts and no-data error
 src/usage/burn-rate.ts         # Reset-aware burn-rate projection
 src/usage/claude.ts            # Claude snapshot/history file reader
@@ -33,6 +38,7 @@ com.kadragon.aiusage.sdPlugin/
   manifest.json                # Stream Deck package contract
   ui/weekly-limit.html         # Property Inspector settings
   ui/system-monitor.html       # Local system metric selector
+  ui/service-status.html       # Service labels, URLs and slow threshold
   layouts/system-monitor.json  # Stream Deck+ dial feedback layout
   imgs/                        # Checked-in package artwork
   bin/                         # Generated build output; do not edit
@@ -46,6 +52,7 @@ com.kadragon.aiusage.sdPlugin/
 plugin -> actions -> render
                   -> usage -> types
                   -> metrics
+                  -> services
 ```
 
 `src/usage/` must not depend on SDK/UI modules. `src/render.ts` is pure and must not read files or call SDK APIs. `src/plugin.ts` owns SDK connection and lifecycle wiring.
@@ -57,6 +64,8 @@ plugin -> actions -> render
 - `HcAgentStatus` shares one local HC read across visible keys and renders the configured count per key.
   Each display mode cycles focus independently through its matching live sessions in Herdr.
   Presses queue in order; a press still queued after the last key disappears focuses nothing.
+- `ServiceStatus` shares one `ServiceMonitor` across visible keys, so a URL is checked once per interval
+  however many keys show it. The slow threshold is applied per key when rendering.
 - Usage readers return `UsageReading`; invalid or missing local data becomes `NoUsageDataError`.
 - `renderKey` accepts a `KeyFace` and returns an SVG data URI; user-controlled caption text is escaped.
 - The Property Inspector sends settings through Stream Deck events; the ticker uses the latest event payload rather than polling IPC.
@@ -79,9 +88,10 @@ not identify its account. Codex data comes from
 https://chatgpt.com/backend-api/wham/usage`, the same request the Codex CLI polls — authorised with the
 user's own local credentials from `~/.codex/auth.json`. The endpoint supplies the current percentage and
 reset time, the rollouts supply the burn-rate history, and any endpoint failure (expired token, non-200,
-network error) falls back to the rollout-only reading. The plugin makes no other network calls, and
-`npm run check:principles` enforces that: `src/usage/codex-api.ts` is the only source file allowed to
-open a network client, because it is the only one holding the OAuth bearer token. The fallback is no
+network error) falls back to the rollout-only reading. The only other network calls are the
+service checks described below. `npm run check:principles` enforces that: `src/usage/codex-api.ts` and
+`src/services/check.ts` are the only source files allowed to open a network client, and only the first
+may hold the OAuth bearer token. The fallback is no
 longer silent — the reader hands the reason (`no-credentials`, `http-error`, `network-error`,
 `unreadable-body`, `invalid-body`) back to `src/actions/weekly-limit.ts`, which logs it through the
 SDK logger once per live attempt, so `src/usage/` still imports nothing from `@elgato/streamdeck`.
@@ -98,6 +108,28 @@ CommonJS interop breaks `undici`'s internal `node:http2` binding, so a bundled h
 built bundle — running the source directly negotiates h2 successfully — so the test suite, which injects
 its own transport, cannot observe it. `npm run check:principles` guards the option. `undici` is also why the manifest must pin Node.js 24 or
 newer — its cache store imports `node:sqlite`, and an older runtime fails to load the bundle at all.
+
+Service Status requests the URLs entered in the Property Inspector; none ships by default. `src/services/check.ts`
+sends a GET without credentials, cookies or custom headers, does not follow redirects, discards the body
+unread and gives up after 10 seconds. It measures the time until the response headers arrive, including
+connection setup and any proxy.
+
+| Response | Result |
+|----------|--------|
+| 2xx, 3xx | Up. A redirect to a login page is a normal answer from a service behind sign-in. |
+| 401, 403, 405, 429 | Up. The service is running but wants sign-in, another method or fewer requests. |
+| Other 4xx | Failure. A 404 is what a front server returns when the application behind it is not deployed; a 407 comes from the proxy. |
+| 5xx, timeout, DNS, connection or TLS error | Failure |
+
+Each URL is checked every 60 seconds while a key showing it is visible. The first failure keeps the last answer,
+dimmed; the second in a row shows `DOWN`. A URL without any answer yet shows `...`, even after its first
+failure. Results older than five minutes, and all results on wake, are forgotten, so failures on either
+side of a pause never add up to `DOWN`. The first failure of each run is logged with the host name only.
+
+The checks use their own `EnvHttpProxyAgent` with the same `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and
+`allowH2: false` behaviour as the Codex request. An internal host the proxy cannot reach must be listed in
+`NO_PROXY`; even `localhost` is proxied otherwise. The agent also trusts the operating system's certificate
+store, because a service signed by a private CA would otherwise show as down while the browser opens it.
 
 The shell wrapper creates the Claude files from status-line stdin and forwards the original payload to the configured status-line program.
 
