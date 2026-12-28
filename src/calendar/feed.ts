@@ -13,8 +13,11 @@ const OLD_AFTER_MS = 2 * FETCH_INTERVAL_MS;
 
 const DAY_MS = 24 * 60 * 60_000;
 
-/** What is known about one address. `failed` refers to the latest finished fetch. */
-export type CalendarReading = { content?: CalendarContent; old: boolean; failed: boolean };
+/**
+ * What is known about one address. `failed` and `problem` refer to the latest finished fetch; `problem`
+ * is also set for incomplete content and never holds the address or calendar content.
+ */
+export type CalendarReading = { content?: CalendarContent; old: boolean; failed: boolean; problem?: string };
 
 type FeedRecord = { startedAt: number; expired?: boolean; failures: number; problem?: string; content?: CalendarContent; contentAt: number };
 
@@ -24,13 +27,12 @@ export class CalendarFeeds {
 	readonly #inFlight = new Map<string, Promise<void>>();
 
 	/**
-	 * @param onResult Called after each fetch. `problem` is set only when it differs from the previous
-	 * one, so logging it reports an outage once. It never holds the address or calendar content.
+	 * @param onResult Called after each fetch.
 	 * @param now Wall clock in milliseconds.
 	 */
 	constructor(
 		private readonly fetchIcs: (address: string) => Promise<CalendarFetch>,
-		private readonly onResult: (problem?: string) => void,
+		private readonly onResult: () => void,
 		private readonly now: () => number
 	) {}
 
@@ -62,7 +64,12 @@ export class CalendarFeeds {
 			return { old: false, failed: false };
 		}
 		const age = Math.abs(this.now() - record.contentAt);
-		return { content: age < DAY_MS ? record.content : undefined, old: record.expired === true || age > OLD_AFTER_MS, failed: record.failures > 0 };
+		return {
+			content: age < DAY_MS ? record.content : undefined,
+			old: record.expired === true || age > OLD_AFTER_MS,
+			failed: record.failures > 0,
+			problem: record.problem
+		};
 	}
 
 	#start(address: string): void {
@@ -84,7 +91,7 @@ export class CalendarFeeds {
 			this.#records.set(address, content === undefined
 				? { startedAt, failures: (previous?.failures ?? 0) + 1, problem, content: previous?.content, contentAt: previous?.contentAt ?? at }
 				: { startedAt, failures: 0, problem, content, contentAt: at });
-			this.onResult(problem === previous?.problem ? undefined : problem);
+			this.onResult();
 		});
 		this.#inFlight.set(address, running);
 	}

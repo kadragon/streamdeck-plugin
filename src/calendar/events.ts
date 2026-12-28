@@ -1,7 +1,7 @@
 import { expandRecurringEvent, sync, type DateWithTimeZone, type ParameterValue, type VEvent } from "node-ical";
 
-/** One timed occurrence, in epoch milliseconds. */
-export type CalendarEvent = { title: string; start: number; end: number };
+/** One timed occurrence, in epoch milliseconds. Copies of it in other calendars share its `id`, even once moved. */
+export type CalendarEvent = { id: string; title: string; start: number; end: number };
 
 /** `complete` is false when an entry could not be read, so an empty list does not prove a free day. */
 export type CalendarContent = { events: CalendarEvent[]; complete: boolean };
@@ -9,7 +9,7 @@ export type CalendarContent = { events: CalendarEvent[]; complete: boolean };
 /** Longer than any key can show; a title of any length would otherwise be measured on every redraw. */
 const MAX_TITLE_LENGTH = 100;
 
-type Entry = Pick<VEvent, "start" | "end" | "datetype" | "summary" | "status"> & { rdate?: unknown };
+type Entry = Pick<VEvent, "start" | "end" | "datetype" | "summary" | "status" | "recurrenceid"> & { rdate?: unknown };
 
 /**
  * Lists the timed, non-cancelled occurrences touching a period, or `undefined` for text that is not a
@@ -49,7 +49,11 @@ function readEntries(ics: string, from: Date, to: Date): CalendarContent {
 				for (const { start, end } of occurrences ?? []) {
 					// Moved and cancelled occurrences are entries of their own.
 					if (!isSeries || recurrences[start.toISOString()] === undefined) {
-						events.push({ title: plainTitle(entry.summary ?? series.summary), start: start.getTime(), end: end.getTime() });
+						const title = plainTitle(entry.summary ?? series.summary);
+						const original = entry.recurrenceid ?? (series.rrule === undefined ? undefined : start);
+						// Without a UID nothing but its content tells whether an event is the same one.
+						const id = JSON.stringify(series.uid ? [series.uid, original] : [title, start, end]);
+						events.push({ id, title, start: start.getTime(), end: end.getTime() });
 					}
 				}
 			}

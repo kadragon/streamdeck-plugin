@@ -9,7 +9,7 @@ import { fetch as undiciFetch } from "undici";
 import { NextEvent } from "../src/actions/next-event";
 import { parseCalendarUrl } from "../src/calendar/address";
 import { readCalendar } from "../src/calendar/events";
-import { calendarFace, chooseEvent } from "../src/calendar/face";
+import { calendarFace, chooseEvent, type CalendarSource } from "../src/calendar/face";
 import { fetchCalendar, type CalendarFetch } from "../src/calendar/fetch";
 import { renderCalendar } from "../src/render";
 
@@ -112,7 +112,7 @@ test("text that is not a whole calendar is refused and unreadable entries are re
 });
 
 test("the next event wins from ten minutes before its start, a running one until then", () => {
-	const event = (title: string, start: number, end: number) => ({ title, start, end });
+	const event = (title: string, start: number, end: number) => ({ id: title, title, start, end });
 	const morning = event("Morning", at("10:00"), at("11:00"));
 	const next = event("Next", at("10:40"), at("11:30"));
 	const trip = event("Trip", at("09:00", 9), at("18:00", 13));
@@ -132,8 +132,8 @@ test("the next event wins from ten minutes before its start, a running one until
 });
 
 test("faces show the start and time left, turn amber at ten minutes and show the end while running", () => {
-	const events = [{ title: "Review", start: at("14:00"), end: at("15:30") }];
-	const face = (now: number, state: object = {}) => calendarFace({ content: { events, complete: true }, old: false, failed: false, ...state }, now);
+	const events = [{ id: "review", title: "Review", start: at("14:00"), end: at("15:30") }];
+	const face = (now: number, state: object = {}) => calendarFace([{ content: { events, complete: true }, old: false, failed: false, ...state }], now);
 
 	assert.deepEqual(face(at("11:35")), { state: "upcoming", title: "Review", time: "14:00", detail: "in 2h 25m", old: false });
 	assert.deepEqual(face(at("13:50") - 1), { state: "upcoming", title: "Review", time: "14:00", detail: "in 11m", old: false });
@@ -148,6 +148,56 @@ test("faces show the start and time left, turn amber at ten minutes and show the
 	assert.deepEqual(face(at("15:30"), { content: undefined }), { state: "loading" });
 	assert.deepEqual(face(at("15:30"), { content: undefined, failed: true }), { state: "failed" });
 	assert.equal((face(at("13:50"), { failed: true }) as { old: boolean }).old, true);
+});
+
+test("several calendars share one face, and only all of them together prove a free day", () => {
+	const now = at("09:00");
+	const event = (title: string, start: string, end: string, id = title) => ({ id, title, start: at(start), end: at(end) });
+	const reading = (events: ReturnType<typeof event>[], state: object = {}) =>
+		({ content: { events, complete: true }, old: false, failed: false, ...state });
+	const face = (...sources: CalendarSource[]) => {
+		const { title, old, state } = { title: undefined, old: undefined, ...calendarFace(sources, now) };
+		return title === undefined ? state : `${title}${old ? " (old)" : ""}`;
+	};
+	const later = reading([event("Later", "11:00", "12:00")]);
+	const sooner = reading([event("Sooner", "10:00", "11:00")]);
+	const free = reading([]);
+	const failed = { old: false, failed: true };
+	const loading = { old: false, failed: false };
+
+	assert.equal(face(), "setup");
+	assert.equal(face(later, sooner), "Sooner");
+	assert.equal(face(later, free), "Later");
+	for (const unread of [failed, loading, "invalid", { ...free, failed: true }, { ...free, old: true }] as const) {
+		assert.equal(face(later, unread), "Later (old)");
+		assert.equal(face(unread, later), "Later (old)");
+	}
+
+	assert.equal(face(free, free), "none");
+	assert.equal(face(free, failed), "failed");
+	assert.equal(face(free, reading([], { content: { events: [], complete: false } })), "failed");
+	assert.equal(face(free, loading), "loading");
+	assert.equal(face(free, "invalid"), "invalid");
+	assert.equal(face(failed, "invalid"), "failed");
+
+	// A copy from a calendar that is not up to date does not bring back the time before a move.
+	const before = reading([event("Sync", "10:00", "11:00", "sync")], { failed: true });
+	const moved = reading([event("Sync", "15:00", "16:00", "sync")]);
+	assert.equal(face(before, moved, later), "Later (old)");
+});
+
+test("copies of an event are recognised by UID and occurrence, others stay apart", () => {
+	const ids = (...lines: string[]) => readCalendar(calendar(...lines), new Date(at("00:00")), new Date(at("23:59")))!.events.map(({ id }) => id);
+	const series = seoul("Series", "20250101T100000", "20250101T110000", "RRULE:FREQ=WEEKLY;BYDAY=WE", "UID:s@example.com");
+	const moved = seoul("Series", "20260311T150000", "20260311T160000", "RECURRENCE-ID;TZID=Asia/Seoul:20260311T100000", "UID:s@example.com");
+	assert.equal(ids(...series).length, 1);
+	assert.deepEqual(ids(...series, ...moved), ids(...series));
+	// Someone invited to one occurrence only has no series.
+	assert.deepEqual(ids(...moved), ids(...series));
+
+	assert.deepEqual(ids(...seoul("Once", "20260311T100000", "20260311T110000", "UID:o@example.com")),
+		ids(...seoul("Busy", "20260311T130000", "20260311T140000", "UID:o@example.com")));
+	assert.equal(new Set(ids(...seoul("A", "20260311T100000", "20260311T110000", "UID:"), ...seoul("B", "20260311T100000", "20260311T110000", "UID:"))).size, 2);
 });
 
 const svg = (image: string): string => decodeURIComponent(image.slice(image.indexOf(",") + 1));
@@ -211,6 +261,9 @@ test("a download is bounded, stays on the host and never reports the address", a
 	}
 });
 
+/** As the inspector saves them; without further calendars, as versions with a single one did. */
+const settings = (url: string | undefined, more: string[]) => more.length === 0 ? { url } : { url, name: "", more: more.map((entry) => ({ url: entry, name: "Private name" })) };
+
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 /** Drives the action with fake timers, a settable clock and a scripted answer per address. */
@@ -239,10 +292,10 @@ function harness(context: TestContext, startTime: string) {
 	return {
 		action, answers, logged, opened, requests,
 		feed: (...lines: string[]) => answers.set(ADDRESS, { ok: true, ics: calendar(...lines) }),
-		async show(id: string, url?: string) {
+		async show(id: string, url?: string, ...more: string[]) {
 			const target = key(id);
 			visible.push(target);
-			await action.onWillAppear({ action: target, payload: { settings: { url } } } as unknown as WillAppearEvent<{ url?: string }>);
+			await action.onWillAppear({ action: target, payload: { settings: settings(url, more) } } as unknown as WillAppearEvent<{ url?: string }>);
 			await flush();
 			return target;
 		},
@@ -250,8 +303,8 @@ function harness(context: TestContext, startTime: string) {
 			visible.splice(visible.indexOf(target), 1);
 			action.onWillDisappear({ action: target } as unknown as WillDisappearEvent<{ url?: string }>);
 		},
-		async edit(target: ReturnType<typeof key>, url: string) {
-			action.onDidReceiveSettings({ action: target, payload: { settings: { url } } } as unknown as DidReceiveSettingsEvent<{ url?: string }>);
+		async edit(target: ReturnType<typeof key>, url: string, ...more: string[]) {
+			action.onDidReceiveSettings({ action: target, payload: { settings: settings(url, more) } } as unknown as DidReceiveSettingsEvent<{ url?: string }>);
 			await flush();
 		},
 		async advance(ms: number) {
@@ -318,7 +371,7 @@ test("a failure keeps the last events marked as old and never claims a free day"
 	const { advance, answers, feed, logged, show } = harness(context, "09:00");
 	const target = await show("a", ADDRESS);
 	assert.match(target.face, />ERROR</);
-	assert.deepEqual(logged, ["calendar not up to date: HTTP 404"]);
+	assert.deepEqual(logged, ["calendar 1 not up to date: HTTP 404"]);
 
 	feed(...seoul("Review", "20260311T091500", "20260311T100000"));
 	await advance(MINUTE);
@@ -333,7 +386,7 @@ test("a failure keeps the last events marked as old and never claims a free day"
 	assert.match(target.face, /<circle[^]*>Review</);
 	await advance(60 * MINUTE);
 	assert.match(target.face, />ERROR</);
-	assert.deepEqual(logged.slice(1), ["calendar not up to date: the response is not a calendar"]);
+	assert.deepEqual(logged.slice(1), ["calendar 1 not up to date: the response is not a calendar"]);
 	assert.doesNotMatch(logged.join(), new RegExp(`${SECRET}|Review|example\\.com`));
 
 	feed();
@@ -367,4 +420,38 @@ test("waking fetches at once, marks what is shown as old and ignores the fetch f
 	answers.set(ADDRESS, new Promise(() => {}));
 	await sleep(MINUTE);
 	assert.match(target.face, /<circle[^]*>Moved</);
+});
+
+test("a key reads all its calendars, and a calendar that fails is logged by its position", async (context) => {
+	const { advance, answers, edit, feed, hide, logged, requests, show } = harness(context, "09:00");
+	const review = seoul("Review", "20260311T110000", "20260311T120000", "UID:review@example.com");
+	feed(...review);
+	answers.set(OTHER, { ok: true, ics: calendar(...review, ...seoul("Standup", "20260311T100000", "20260311T103000")) });
+
+	// The address of the version with a single calendar, then others added and removed around it.
+	const target = await show("a", ADDRESS);
+	assert.match(target.face, />Review</);
+	await edit(target, ADDRESS, "", OTHER, OTHER);
+	assert.match(target.face, />Standup</);
+	assert.doesNotMatch(target.face, /<circle/);
+	assert.deepEqual(requests, [ADDRESS, OTHER]);
+
+	answers.set(OTHER, { ok: false, reason: "HTTP 404" });
+	answers.set(ADDRESS, { ok: true, ics: calendar() });
+	await edit(target, ADDRESS, "", OTHER);
+	await advance(5 * MINUTE);
+	assert.match(target.face, /<circle[^]*>Standup</);
+	assert.deepEqual(logged, ["calendar 3 not up to date: HTTP 404"]);
+	await advance(180 * MINUTE);
+	assert.match(target.face, />ERROR</);
+	hide(target);
+	await show("a", ADDRESS, "", OTHER);
+	assert.equal(logged.length, 1);
+
+	const other = await show("b", ADDRESS, "https://example.com/basic.ics");
+	assert.match(other.face, />URL\?</);
+	assert.deepEqual(logged.slice(1), ["calendar 2 not up to date: the address is not on the calendar host"]);
+	await edit(other, ADDRESS);
+	assert.match(other.face, />NO EVENTS</);
+	assert.doesNotMatch(logged.join(), new RegExp(`${SECRET}|Review|Standup|Private|example\\.com`));
 });

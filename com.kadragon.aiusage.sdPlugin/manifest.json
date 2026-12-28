@@ -1,6 +1,6 @@
 {
 	"Name": "Dev Toolkit",
-	"Version": "0.13.0.0",
+	"Version": "0.14.0.0",
 	"Author": "kadragon",
 	"Actions": [
 		{
@@ -97,7 +97,7 @@
 			"Name": "Next Event",
 			"UUID": "com.kadragon.aiusage.next-event",
 			"Icon": "imgs/actions/break-timer/icon",
-			"Tooltip": "Shows today's next Google Calendar event and the time left until it starts. Press to open the calendar.",
+			"Tooltip": "Shows today's next event from one or more Google calendars and the time left until it starts. Press to open the calendar.",
 			"PropertyInspectorPath": "ui/next-event.html",
 			"Controllers": [
 				"Keypad"

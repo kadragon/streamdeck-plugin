@@ -3,32 +3,118 @@
 	<head>
 		<meta charset="utf-8" />
 		<script src="sdpi-components.js"></script>
+		<style>
+			.calendar > :not([hidden]) {
+				display: block;
+				margin-bottom: 4px;
+			}
+			.calendar [role="alert"] {
+				color: #ffb84d;
+				font: 9pt sans-serif;
+			}
+		</style>
 	</head>
 	<body>
-		<sdpi-item label="iCal address">
-			<sdpi-password setting="url" placeholder="Secret address in iCal format"></sdpi-password>
+		<div id="calendars"></div>
+		<template id="calendar">
+			<sdpi-item>
+				<div class="calendar">
+					<sdpi-textfield class="name" placeholder="Name (optional, shown only here)"></sdpi-textfield>
+					<sdpi-password class="url" placeholder="Secret address in iCal format"></sdpi-password>
+					<div role="alert" hidden>Not an https://calendar.google.com address</div>
+					<sdpi-button class="remove">Remove</sdpi-button>
+				</div>
+			</sdpi-item>
+		</template>
+		<sdpi-item>
+			<sdpi-button id="add">Add calendar</sdpi-button>
 		</sdpi-item>
 		<p class="sdpi-info">
 			In Google Calendar on the web, open Settings, choose the calendar and copy
 			"Secret address in iCal format". Anyone who has this address can read the calendar, so do not
-			share it; Stream Deck stores it in this key's settings. It is saved when you press Enter or
-			leave the field, and read about every 5 minutes while the key is visible. Press the key to
-			open Google Calendar.
+			share it; Stream Deck stores it in this key's settings. A field is saved when you press Enter or
+			leave it. The key shows the next event of up to 10 calendars and reads them about every
+			5 minutes while it is visible. Press the key to open Google Calendar.
 		</p>
 		<script>
-			// sdpi-password saves while typing. The plugin requests a saved address, so the field keeps the
-			// text to itself until it is committed.
-			const addressField = (event) => event.target.closest?.('sdpi-password[setting="url"]');
-			const commit = (event) => {
-				const field = addressField(event);
-				if (field) {
-					field.value = event.composedPath()[0].value;
-				}
-			};
-			document.addEventListener("input", (event) => addressField(event) && event.stopPropagation(), { capture: true });
-			document.addEventListener("focusout", commit);
-			// The Enter that ends an IME composition does not finish the address.
-			document.addEventListener("keydown", (event) => event.key === "Enter" && !event.isComposing && commit(event));
+			(() => {
+				/** Each calendar is a download of up to 10 MB every five minutes. */
+				const MAX_CALENDARS = 10;
+				const client = SDPIComponents.streamDeckClient;
+				const list = document.getElementById("calendars");
+				const addButton = document.getElementById("add");
+				let saved;
+
+				// The fields have no `setting`, so nothing is saved while typing: the plugin requests every
+				// saved address.
+				const values = (row) => ({
+					url: row.querySelector(".url").value?.trim() ?? "",
+					name: row.querySelector(".name").value?.trim() ?? ""
+				});
+
+				// The same rule as src/calendar/address.ts.
+				const isCalendarAddress = (entered) => {
+					try {
+						const url = new URL(entered);
+						return url.origin === "https://calendar.google.com" && url.username === "" && url.password === "";
+					} catch {
+						return false;
+					}
+				};
+
+				const addRow = ({ url = "", name = "" } = {}) => {
+					const row = document.getElementById("calendar").content.firstElementChild.cloneNode(true);
+					list.append(row);
+					row.querySelector(".url").value = url;
+					row.querySelector(".name").value = name;
+				};
+
+				const refresh = () => {
+					[...list.children].forEach((row, index) => {
+						row.setAttribute("label", `Calendar ${index + 1}`);
+						const { url } = values(row);
+						row.querySelector('[role="alert"]').hidden = url === "" || isCalendarAddress(url);
+					});
+					addButton.disabled = list.children.length >= MAX_CALENDARS;
+				};
+
+				// The first calendar stays in `url`, where versions with a single calendar kept theirs.
+				const save = () => {
+					refresh();
+					const [first, ...more] = [...list.children].map(values);
+					const settings = { ...first, more };
+					if (JSON.stringify(settings) !== saved) {
+						saved = JSON.stringify(settings);
+						client.setSettings(settings);
+					}
+				};
+
+				client.getConnectionInfo().then(({ actionInfo }) => {
+					const { url, name, more = [] } = actionInfo.payload.settings;
+					[{ url, name }, ...more].forEach(addRow);
+					refresh();
+					saved = JSON.stringify({ ...values(list.children[0]), more: [...list.children].slice(1).map(values) });
+
+					list.addEventListener("focusout", save);
+					// The Enter that ends an IME composition does not finish the text.
+					list.addEventListener("keydown", (event) => event.key === "Enter" && !event.isComposing && save());
+					list.addEventListener("click", (event) => {
+						if (event.target.closest(".remove")) {
+							event.target.closest("sdpi-item").remove();
+							if (list.children.length === 0) {
+								addRow();
+							}
+							save();
+						}
+					});
+					addButton.addEventListener("click", () => {
+						if (list.children.length < MAX_CALENDARS) {
+							addRow();
+							refresh();
+						}
+					});
+				});
+			})();
 		</script>
 	</body>
 </html>

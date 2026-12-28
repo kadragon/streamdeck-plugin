@@ -89,9 +89,13 @@ Calendar → Settings → the calendar → *Integrate calendar*. Treat it like a
 calendar. If it leaks, reset it on the same page. The field is masked, and the address is saved when you press
 Enter or leave the field.
 
-The key shows today's next event with its start and the time left, amber from ten minutes before the start, and
-`NOW` with the end time while it runs. Press it to open Google Calendar. `SET UP` means no address, `URL?` an
-address that is not `https://calendar.google.com/...`. `docs/architecture.md` → *Data Access* lists the other states.
+**Add calendar** adds up to ten calendars to one key, and **Remove** takes one away. Since the addresses are masked, an
+optional name helps to tell them apart; it is shown only in the inspector.
+
+The key shows today's next event of all its calendars with its start and the time left, amber from ten minutes
+before the start, and `NOW` with the end time while it runs. Press it to open Google Calendar. `SET UP` means no
+address, `URL?` that an address is not `https://calendar.google.com/...`; the inspector marks which one.
+`docs/architecture.md` → *Data Access* lists the other states.
 
 ### Verify
 
@@ -155,10 +159,10 @@ in the environment Stream Deck starts with, then restart the Stream Deck app.
 
 ### Next Event shows `ERROR` or an amber dot
 
-**Cause:** The calendar could not be downloaded or read completely.
+**Cause:** At least one calendar could not be downloaded or read completely, or its address is invalid.
 
-**Fix:** Find `calendar not up to date:` in the plugin log. `HTTP 404` or a response that is not a calendar means the
-address is wrong or was reset: copy it again. `timed out` or a code such as `ENOTFOUND` points to the network or proxy.
+**Fix:** Find `calendar N not up to date:` in the plugin log; N is its position in the Property
+Inspector. `HTTP 404` or a response that is not a calendar means the address is wrong or was reset: copy it again. `timed out` or a code such as `ENOTFOUND` points to the network or proxy.
 `some entries could not be read` means an event uses something the plugin does not support, such as `RDATE`; the
 others are still shown.
 
