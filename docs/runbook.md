@@ -97,6 +97,19 @@ before the start, and `NOW` with the end time while it runs. Press it to open Go
 address, `URL?` that an address is not `https://calendar.google.com/...`; the inspector marks which one.
 `docs/architecture.md` → *Data Access* lists the other states.
 
+### Pull Requests
+
+Add **Pull Requests** to count the open pull requests that wait for you: your own, those waiting for your review, and on
+GitHub also those others opened in your repositories. Drafts and archived repositories are left out.
+
+- **GitHub** (on by default) needs the `gh` CLI signed in: `gh auth login`.
+- **Forgejo URL** is optional, https only and works on Windows. It uses the sign-in git has stored for that host in the
+  Windows credential store, which exists once you have pushed or fetched over https there. It is saved when you press
+  Enter or leave the field.
+
+Press the key to open the first pull request with failed CI, otherwise the first one, otherwise the list of pull requests.
+`docs/architecture.md` → *Data Access* lists what the key shows in each state.
+
 ### Verify
 
 - `npm run typecheck` exits 0.
@@ -123,7 +136,7 @@ address, `URL?` that an address is not `https://calendar.google.com/...`; the in
 ## Tests
 
 The product test suite uses Node's test runner through `tsx`. It covers reader validation, reset-aware
-burn rate, local metric parsing/sampling, service checks and calendar downloads against a localhost server, calendar recurrence, no-data rendering, and the harness check. Run `npm test` before
+burn rate, local metric parsing/sampling, service checks, calendar downloads and Forgejo reads against a localhost server, calendar recurrence, no-data rendering, and the harness check. Run `npm test` before
 changing reader or burn-rate behavior.
 
 ## Harness Operations
@@ -165,6 +178,20 @@ in the environment Stream Deck starts with, then restart the Stream Deck app.
 Inspector. `HTTP 404` or a response that is not a calendar means the address is wrong or was reset: copy it again. `timed out` or a code such as `ENOTFOUND` points to the network or proxy.
 `some entries could not be read` means an event uses something the plugin does not support, such as `RDATE`; the
 others are still shown.
+
+### Pull Requests shows `ERROR` or an amber dot
+
+**Cause:** GitHub or the Forgejo server could not be read completely.
+
+**Fix:** Find `pull requests not up to date:` in the plugin log.
+
+| Reason | Fix |
+|--------|-----|
+| `GitHub ... not signed in` | Run `gh auth login` |
+| `Forgejo ... not signed in` | Run `git fetch` in a repository of that server over https and sign in, so that git stores a valid sign-in |
+| `the gh command was not found` | Install the GitHub CLI |
+| `timed out` or a code such as `ENOTFOUND` | Check the network; add a server the proxy cannot reach to `NO_PROXY` in the environment Stream Deck starts with |
+| `some pull requests could not be read` | More are waiting than one read covers, or the account may not read a part of them |
 
 ### Reading is stale
 

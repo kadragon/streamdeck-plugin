@@ -20,7 +20,7 @@ Enforcement: `npm run check:principles`, `npm run typecheck`, build, CI, and QA 
 2. **Contain async failures** — SDK wake/ticker callbacks must catch and log rejected promises; no background rejection may terminate the plugin.
 3. **Build from source** — package output is generated from `src/`; edit source, manifest, or UI, then run `npm run build`.
 4. **Preserve evidence integrity** — `not_observed != absent`; write `[unknown — read {source} to verify]` instead of inventing values.
-5. **Confine outbound network access** — only `src/usage/codex-api.ts`, `src/services/check.ts` and `src/calendar/fetch.ts` may open a network client. The first is the sole holder of the Codex OAuth bearer token; the second sends unauthenticated GETs to user-entered URLs and must never handle a credential; the third reads private iCal addresses on `calendar.google.com` only. Such an address is a secret: never log it or event content.
+5. **Confine outbound network access** — only `src/usage/codex-api.ts`, `src/services/check.ts`, `src/calendar/fetch.ts` and `src/pulls/forgejo.ts` may open a network client. The first is the sole holder of the Codex OAuth bearer token; the second sends unauthenticated GETs to user-entered URLs and must never handle a credential; the third reads private iCal addresses on `calendar.google.com` only. Such an address is a secret: never log it or event content. The fourth sends GETs to one user-entered https host and is the sole holder of the credential git stores for it: keep it in memory, never log it or send it elsewhere. GitHub is read through the `gh` CLI, never with its token. Never log pull request titles, URLs or repository names.
 
 ## Delegation
 

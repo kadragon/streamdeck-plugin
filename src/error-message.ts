@@ -16,3 +16,20 @@ export function describeError(err: unknown): string {
 
 	return parts.join(": ");
 }
+
+/** Names the innermost error by its code, such as `ENOTFOUND`, and never by its message, which can quote an address. */
+export function errorCode(err: unknown): string {
+	let reason = "request failed";
+	let current = err;
+	for (let depth = 0; current instanceof Error && depth < 4; depth += 1) {
+		const { code } = current as { code?: unknown };
+		if (current.name === "TimeoutError") {
+			return "timed out";
+		}
+		if (typeof code === "string" && /^[A-Z][A-Z0-9_]*$/.test(code)) {
+			reason = code;
+		}
+		current = current.cause;
+	}
+	return reason;
+}

@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<script src="sdpi-components.js"></script>
+	</head>
+	<body>
+		<sdpi-item label="GitHub">
+			<sdpi-checkbox setting="github" default="true" label="Show pull requests from GitHub"></sdpi-checkbox>
+		</sdpi-item>
+		<sdpi-item label="Forgejo URL">
+			<sdpi-textfield setting="forgejoUrl" placeholder="https://git.example.com (optional)"></sdpi-textfield>
+		</sdpi-item>
+		<p class="sdpi-info">
+			GitHub is read through the gh command: sign in once with gh auth login. Forgejo (Windows only) uses
+			the sign-in git has stored for that https address, sent to that host only. The address is saved when you
+			press Enter or leave the field. Press the key to open the first pull request with failed CI.
+		</p>
+		<script>
+			// sdpi-textfield saves while typing, and the plugin contacts a saved address, so the field keeps a
+			// half-typed host to itself until it is committed.
+			const urlField = (event) => event.target.closest?.('sdpi-textfield[setting="forgejoUrl"]');
+			const commit = (event) => {
+				const field = urlField(event);
+				if (field) {
+					field.value = event.composedPath()[0].value;
+				}
+			};
+			document.addEventListener("input", (event) => urlField(event) && event.stopPropagation(), { capture: true });
+			document.addEventListener("focusout", commit);
+			// The Enter that ends an IME composition does not finish the address.
+			document.addEventListener("keydown", (event) => event.key === "Enter" && !event.isComposing && commit(event));
+		</script>
+	</body>
+</html>

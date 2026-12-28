@@ -2,6 +2,8 @@ import tls from "node:tls";
 
 import { EnvHttpProxyAgent, fetch as undiciFetch } from "undici";
 
+import { errorCode } from "../error-message";
+import { readText } from "../response-body";
 import { parseCalendarUrl } from "./address";
 
 /** Covers the whole request, body included; Google builds a large feed on demand. */
@@ -61,41 +63,11 @@ export async function fetchCalendar(address: string, options: FetchOptions = {})
 				await response.body?.cancel().catch(() => undefined);
 				return { ok: false, reason: `HTTP ${response.status}` };
 			}
-			return await readBody(response.body, maxBytes);
+			const ics = await readText(response.body, maxBytes);
+			return ics === undefined ? { ok: false, reason: `larger than ${maxBytes} bytes` } : { ok: true, ics };
 		}
 		return { ok: false, reason: url === undefined ? "address or redirect outside the calendar host" : "too many redirects" };
 	} catch (err) {
 		return { ok: false, reason: errorCode(err) };
 	}
-}
-
-async function readBody(body: AsyncIterable<Uint8Array> | null, maxBytes: number): Promise<CalendarFetch> {
-	const chunks: Uint8Array[] = [];
-	let size = 0;
-	// Leaving the loop early cancels the rest of the download.
-	for await (const chunk of body ?? []) {
-		size += chunk.byteLength;
-		if (size > maxBytes) {
-			return { ok: false, reason: `larger than ${maxBytes} bytes` };
-		}
-		chunks.push(chunk);
-	}
-	return { ok: true, ics: Buffer.concat(chunks).toString("utf8") };
-}
-
-/** Names the innermost error by its code, such as `ENOTFOUND`, and never by its message. */
-function errorCode(err: unknown): string {
-	let reason = "request failed";
-	let current = err;
-	for (let depth = 0; current instanceof Error && depth < 4; depth += 1) {
-		const { code } = current as { code?: unknown };
-		if (current.name === "TimeoutError") {
-			return "timed out";
-		}
-		if (typeof code === "string" && /^[A-Z][A-Z0-9_]*$/.test(code)) {
-			reason = code;
-		}
-		current = current.cause;
-	}
-	return reason;
 }

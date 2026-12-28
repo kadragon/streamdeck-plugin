@@ -46,16 +46,26 @@ function collectTypeScript(directory) {
 const TOKEN_FILE = path.join("src", "usage", "codex-api.ts");
 
 /**
- * The only source files allowed to open a socket. The second and third request addresses the user
- * enters, so they must never see the token: the rules below keep credentials and imports of the token
- * file out.
+ * The only source files allowed to open a socket. All but the first request addresses the user
+ * enters, so they must never see the token: the rules below keep it and imports of the token file out.
+ * The last one is also the only file allowed to read and send the Forgejo credential stored by git.
  */
 const SERVICE_CHECK_FILE = path.join("src", "services", "check.ts");
 const CALENDAR_FETCH_FILE = path.join("src", "calendar", "fetch.ts");
-const NETWORK_EGRESS_FILES = [TOKEN_FILE, SERVICE_CHECK_FILE, CALENDAR_FETCH_FILE];
+const FORGEJO_FILE = path.join("src", "pulls", "forgejo.ts");
+const NETWORK_EGRESS_FILES = [TOKEN_FILE, SERVICE_CHECK_FILE, CALENDAR_FETCH_FILE, FORGEJO_FILE];
 
-/** Reading, naming or sending a credential, in the spellings the token file itself uses. */
-const CREDENTIAL_PATTERN = /\baccess_?token\b|["'`]auth\.json["'`]|["'`]?\bauthorization\b["'`]?\s*:|\bBearer\b/i;
+/** Reading or naming the Codex token, in the spellings the token file itself uses. */
+const CODEX_TOKEN_PATTERN = /\baccess_?token\b|["'`]auth\.json["'`]|\bBearer\b/i;
+
+/** Sending any credential, as an object property in its long or short form or through `Headers`. */
+const AUTHORIZATION_PATTERN = /["'`]?\bauthorization\b["'`]?\s*[:,}]/i;
+
+/** Asking git for a stored credential. */
+const GIT_CREDENTIAL_PATTERN = /\bgit-credential\b|["'`]credential["'`]/;
+
+/** Asking `gh` for its token; GitHub is read by `gh` itself, so the plugin never needs it. */
+const GH_TOKEN_PATTERN = /["'`]auth["'`]\s*,\s*["'`]token["'`]|\bgh auth token\b/;
 
 /**
  * Call-shaped on purpose: a bare `fetch` would flag the legitimate `fetchImpl?: typeof fetch`
@@ -86,11 +96,32 @@ for (const relativePath of sourceFiles) {
 	if (!NETWORK_EGRESS_FILES.includes(relativePath) && NETWORK_CLIENT_PATTERNS.some((pattern) => pattern.test(content))) {
 		failures.push({
 			message: relativePath + " opens a network client outside " + NETWORK_EGRESS_FILES.join(", "),
-			fix: "Send unauthenticated service checks through src/services/check.ts, calendar downloads through src/calendar/fetch.ts and Codex usage through src/usage/codex-api.ts, or inject a transport the caller supplies.",
+			fix: "Send unauthenticated service checks through src/services/check.ts, calendar downloads through src/calendar/fetch.ts, Forgejo reads through src/pulls/forgejo.ts and Codex usage through src/usage/codex-api.ts, or inject a transport the caller supplies.",
 			ref: "AGENTS.md"
 		});
 	}
-	if (relativePath !== TOKEN_FILE && CREDENTIAL_PATTERN.test(content)) {
+	if (relativePath !== FORGEJO_FILE && GIT_CREDENTIAL_PATTERN.test(content)) {
+		failures.push({
+			message: relativePath + " reads a credential stored by git outside " + FORGEJO_FILE,
+			fix: "Keep reading and sending the Forgejo credential inside src/pulls/forgejo.ts.",
+			ref: "AGENTS.md"
+		});
+	}
+	if (GH_TOKEN_PATTERN.test(content)) {
+		failures.push({
+			message: relativePath + " asks gh for the GitHub token",
+			fix: "Let gh send the request, as src/pulls/github.ts does.",
+			ref: "AGENTS.md"
+		});
+	}
+	if (relativePath === FORGEJO_FILE && /\bmethod\b\s*:|\bbody\s*:\s*JSON\b/.test(content)) {
+		failures.push({
+			message: relativePath + " sends something other than a plain GET",
+			fix: "Keep the Forgejo reads read-only.",
+			ref: "AGENTS.md"
+		});
+	}
+	if (relativePath !== TOKEN_FILE && (CODEX_TOKEN_PATTERN.test(content) || (relativePath !== FORGEJO_FILE && AUTHORIZATION_PATTERN.test(content)))) {
 		failures.push({
 			message: relativePath + " handles a credential outside " + TOKEN_FILE,
 			fix: "Keep reading and sending the Codex OAuth bearer token inside src/usage/codex-api.ts.",
@@ -100,7 +131,7 @@ for (const relativePath of sourceFiles) {
 	if (relativePath !== TOKEN_FILE && NETWORK_EGRESS_FILES.includes(relativePath) && /["'`][^"'`]*\/usage\//.test(content)) {
 		failures.push({
 			message: relativePath + " imports from src/usage",
-			fix: "Keep the service checks and the calendar fetch independent of the module that holds the Codex OAuth bearer token.",
+			fix: "Keep the service checks, the calendar fetch and the Forgejo reads independent of the module that holds the Codex OAuth bearer token.",
 			ref: "AGENTS.md"
 		});
 	}
@@ -132,6 +163,20 @@ requireText(
 	/new EnvHttpProxyAgent\(\{[^}]*allowH2:\s*false/,
 	"Calendar dispatcher does not pin HTTP/1.1 with allowH2: false",
 	"Keep allowH2: false. A bundled h2 request fails with 'http2.connect is not a function', so no calendar would ever load.",
+	"docs/architecture.md"
+);
+requireText(
+	"src/pulls/forgejo.ts",
+	/new EnvHttpProxyAgent\(\{[^}]*allowH2:\s*false/,
+	"Forgejo dispatcher does not pin HTTP/1.1 with allowH2: false",
+	"Keep allowH2: false. A bundled h2 request fails with 'http2.connect is not a function', so no Forgejo server would ever answer.",
+	"docs/architecture.md"
+);
+requireText(
+	"src/pulls/forgejo.ts",
+	/redirect:\s*"manual"/,
+	"Forgejo requests may follow a redirect",
+	"Keep redirect: \"manual\", so the stored credential never reaches another host.",
 	"docs/architecture.md"
 );
 requireText(

@@ -1,6 +1,6 @@
 {
 	"Name": "Dev Toolkit",
-	"Version": "0.14.0.0",
+	"Version": "0.15.0.0",
 	"Author": "kadragon",
 	"Actions": [
 		{
@@ -108,12 +108,28 @@
 					"TitleAlignment": "middle"
 				}
 			]
+		},
+		{
+			"Name": "Pull Requests",
+			"UUID": "com.kadragon.aiusage.pull-requests",
+			"Icon": "imgs/actions/usage/icon",
+			"Tooltip": "Counts open pull requests waiting for you on GitHub and an optional Forgejo server, with failed and running CI. Press to open one.",
+			"PropertyInspectorPath": "ui/pull-requests.html",
+			"Controllers": [
+				"Keypad"
+			],
+			"States": [
+				{
+					"Image": "imgs/actions/usage/key",
+					"TitleAlignment": "middle"
+				}
+			]
 		}
 	],
 	"Category": "Dev Toolkit",
 	"CategoryIcon": "imgs/plugin/category-icon",
 	"CodePath": "bin/plugin.js",
-	"Description": "Shows AI weekly usage, local Windows system metrics, HC agent status, a break timer, web service status, and the next calendar event.",
+	"Description": "Shows AI weekly usage, local Windows system metrics, HC agent status, a break timer, web service status, the next calendar event, and waiting pull requests.",
 	"Icon": "imgs/plugin/marketplace",
 	"SDKVersion": 3,
 	"Software": {
