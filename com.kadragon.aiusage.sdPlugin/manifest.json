@@ -1,6 +1,6 @@
 {
 	"Name": "Dev Toolkit",
-	"Version": "0.11.0.0",
+	"Version": "0.12.0.0",
 	"Author": "kadragon",
 	"Actions": [
 		{
@@ -76,12 +76,28 @@
 					"TitleAlignment": "middle"
 				}
 			]
+		},
+		{
+			"Name": "Service Status",
+			"UUID": "com.kadragon.aiusage.service-status",
+			"Icon": "imgs/actions/usage/icon",
+			"Tooltip": "Shows whether up to three web services respond and how fast. Press to open the one that is down or slow.",
+			"PropertyInspectorPath": "ui/service-status.html",
+			"Controllers": [
+				"Keypad"
+			],
+			"States": [
+				{
+					"Image": "imgs/actions/usage/key",
+					"TitleAlignment": "middle"
+				}
+			]
 		}
 	],
 	"Category": "Dev Toolkit",
 	"CategoryIcon": "imgs/plugin/category-icon",
 	"CodePath": "bin/plugin.js",
-	"Description": "Shows AI weekly usage, local Windows system metrics, HC agent status, and a break timer.",
+	"Description": "Shows AI weekly usage, local Windows system metrics, HC agent status, a break timer, and web service status.",
 	"Icon": "imgs/plugin/marketplace",
 	"SDKVersion": 3,
 	"Software": {

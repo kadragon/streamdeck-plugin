@@ -40,10 +40,20 @@ function collectTypeScript(directory) {
 }
 
 /**
- * The one source file allowed to open a socket. It holds the Codex OAuth bearer token, so every
- * other network client added to src/ is a new way for that token to reach an unintended host.
+ * The one source file allowed to hold the Codex OAuth bearer token. Every other file that can both
+ * read the token and open a socket is a new way for it to reach an unintended host.
  */
-const NETWORK_EGRESS_FILE = path.join("src", "usage", "codex-api.ts");
+const TOKEN_FILE = path.join("src", "usage", "codex-api.ts");
+
+/**
+ * The only source files allowed to open a socket. The second one requests URLs the user types in, so
+ * it must never see the token: the rules below keep credentials and imports of the token file out.
+ */
+const SERVICE_CHECK_FILE = path.join("src", "services", "check.ts");
+const NETWORK_EGRESS_FILES = [TOKEN_FILE, SERVICE_CHECK_FILE];
+
+/** Reading, naming or sending a credential, in the spellings the token file itself uses. */
+const CREDENTIAL_PATTERN = /\baccess_?token\b|["'`]auth\.json["'`]|["'`]?\bauthorization\b["'`]?\s*:|\bBearer\b/i;
 
 /**
  * Call-shaped on purpose: a bare `fetch` would flag the legitimate `fetchImpl?: typeof fetch`
@@ -69,10 +79,24 @@ const NETWORK_CLIENT_PATTERNS = [
 const sourceFiles = collectTypeScript("src");
 for (const relativePath of sourceFiles) {
 	const content = read(relativePath);
-	if (relativePath !== NETWORK_EGRESS_FILE && NETWORK_CLIENT_PATTERNS.some((pattern) => pattern.test(content))) {
+	if (!NETWORK_EGRESS_FILES.includes(relativePath) && NETWORK_CLIENT_PATTERNS.some((pattern) => pattern.test(content))) {
 		failures.push({
-			message: relativePath + " opens a network client outside " + NETWORK_EGRESS_FILE,
-			fix: "Route outbound requests through src/usage/codex-api.ts, the only file allowed to hold the Codex OAuth bearer token, or inject a transport the caller supplies.",
+			message: relativePath + " opens a network client outside " + NETWORK_EGRESS_FILES.join(" and "),
+			fix: "Send unauthenticated service checks through src/services/check.ts and Codex usage through src/usage/codex-api.ts, or inject a transport the caller supplies.",
+			ref: "AGENTS.md"
+		});
+	}
+	if (relativePath !== TOKEN_FILE && CREDENTIAL_PATTERN.test(content)) {
+		failures.push({
+			message: relativePath + " handles a credential outside " + TOKEN_FILE,
+			fix: "Keep reading and sending the Codex OAuth bearer token inside src/usage/codex-api.ts.",
+			ref: "AGENTS.md"
+		});
+	}
+	if (relativePath === SERVICE_CHECK_FILE && /["'`][^"'`]*\/usage\//.test(content)) {
+		failures.push({
+			message: relativePath + " imports from src/usage",
+			fix: "Keep the service checks independent of the module that holds the Codex OAuth bearer token.",
 			ref: "AGENTS.md"
 		});
 	}
@@ -90,6 +114,13 @@ requireText(
 	/new EnvHttpProxyAgent\(\{[^}]*allowH2:\s*false/,
 	"Codex usage dispatcher does not pin HTTP/1.1 with allowH2: false",
 	"Keep allowH2: false. Rollup's CommonJS interop breaks undici's node:http2 binding, so a bundled h2 request fails with 'http2.connect is not a function' and the plugin falls back to rollouts forever. Unit tests inject fetchImpl and cannot catch it.",
+	"docs/architecture.md"
+);
+requireText(
+	"src/services/check.ts",
+	/new EnvHttpProxyAgent\(\{[^}]*allowH2:\s*false/,
+	"Service check dispatcher does not pin HTTP/1.1 with allowH2: false",
+	"Keep allowH2: false. A bundled h2 request fails with 'http2.connect is not a function', which would show every h2 service as down.",
 	"docs/architecture.md"
 );
 requireText(
