@@ -19,6 +19,7 @@ src/actions/weekly-limit.ts    # Settings, lifecycle, ticker, source selection
 src/actions/system-metrics.ts  # Windows-only lifecycle, shared refresh interval, wake refresh
 src/actions/hc-agent-status.ts # Visible-key polling and HC status rendering
 src/actions/service-status.ts  # Service settings, visible-key polling, opening the worst service
+src/actions/next-event.ts      # Calendar address, visible-key polling, opening the calendar page
 src/render.ts                  # Pure SVG key-face rendering and time formatting
 src/metrics/windows.ts         # Local PowerShell/Get-Counter and nvidia-smi reader
 src/metrics/types.ts           # Supported local system metric names
@@ -26,6 +27,11 @@ src/hc/status.ts               # Local HC status reader and Herdr terminal focus
 src/services/check.ts          # Unauthenticated GET of one user-entered URL
 src/services/monitor.ts        # Shared per-URL check schedule and failure counting
 src/services/status.ts         # Service settings parsing, slow/down rows, worst-service choice
+src/calendar/address.ts        # The only accepted calendar host
+src/calendar/fetch.ts          # Bounded download of one private iCal address
+src/calendar/events.ts         # Occurrences of a period, expanded by node-ical
+src/calendar/feed.ts           # Shared per-address fetch schedule and last content
+src/calendar/face.ts           # Choice of the event to show and the texts of the key
 src/error-message.ts           # Error cause chain flattened for logs
 src/usage/types.ts             # Reading/sample contracts and no-data error
 src/usage/burn-rate.ts         # Reset-aware burn-rate projection
@@ -39,6 +45,7 @@ com.kadragon.aiusage.sdPlugin/
   ui/weekly-limit.html         # Property Inspector settings
   ui/system-monitor.html       # Local system metric selector
   ui/service-status.html       # Service labels, URLs and slow threshold
+  ui/next-event.html           # Private iCal address
   layouts/system-monitor.json  # Stream Deck+ dial feedback layout
   imgs/                        # Checked-in package artwork
   bin/                         # Generated build output; do not edit
@@ -53,6 +60,7 @@ plugin -> actions -> render
                   -> usage -> types
                   -> metrics
                   -> services
+                  -> calendar
 ```
 
 `src/usage/` must not depend on SDK/UI modules. `src/render.ts` is pure and must not read files or call SDK APIs. `src/plugin.ts` owns SDK connection and lifecycle wiring.
@@ -66,6 +74,8 @@ plugin -> actions -> render
   Presses queue in order; a press still queued after the last key disappears focuses nothing.
 - `ServiceStatus` shares one `ServiceMonitor` across visible keys, so a URL is checked once per interval
   however many keys show it. The slow threshold is applied per key when rendering.
+- `NextEvent` shares one `CalendarFeeds` across visible keys, so an address is fetched once per interval. The
+  remaining time is computed locally on each tick, and an image is sent only when it changed.
 - Usage readers return `UsageReading`; invalid or missing local data becomes `NoUsageDataError`.
 - `renderKey` accepts a `KeyFace` and returns an SVG data URI; user-controlled caption text is escaped.
 - The Property Inspector sends settings through Stream Deck events; the ticker uses the latest event payload rather than polling IPC.
@@ -89,9 +99,9 @@ https://chatgpt.com/backend-api/wham/usage`, the same request the Codex CLI poll
 user's own local credentials from `~/.codex/auth.json`. The endpoint supplies the current percentage and
 reset time, the rollouts supply the burn-rate history, and any endpoint failure (expired token, non-200,
 network error) falls back to the rollout-only reading. The only other network calls are the
-service checks described below. `npm run check:principles` enforces that: `src/usage/codex-api.ts` and
-`src/services/check.ts` are the only source files allowed to open a network client, and only the first
-may hold the OAuth bearer token. The fallback is no
+service checks and the calendar download described below. `npm run check:principles` enforces that:
+`src/usage/codex-api.ts`, `src/services/check.ts` and `src/calendar/fetch.ts` are the only source files allowed
+to open a network client, and only the first may hold the OAuth bearer token. The fallback is no
 longer silent — the reader hands the reason (`no-credentials`, `http-error`, `network-error`,
 `unreadable-body`, `invalid-body`) back to `src/actions/weekly-limit.ts`, which logs it through the
 SDK logger once per live attempt, so `src/usage/` still imports nothing from `@elgato/streamdeck`.
@@ -130,6 +140,34 @@ The checks use their own `EnvHttpProxyAgent` with the same `HTTP_PROXY`, `HTTPS_
 `allowH2: false` behaviour as the Codex request. An internal host the proxy cannot reach must be listed in
 `NO_PROXY`; even `localhost` is proxied otherwise. The agent also trusts the operating system's certificate
 store, because a service signed by a private CA would otherwise show as down while the browser opens it.
+
+Next Event downloads the private iCal address of one Google calendar, entered in the Property Inspector. That
+address is a secret: anyone holding it can read the calendar. Only `https://calendar.google.com` is accepted,
+redirects are followed only within that host, and logs name the kind of failure without the address, the
+underlying error message or any event content. The address is stored in the key's Stream Deck settings.
+
+An address is fetched every five minutes while a key showing it is visible, and at once on wake. The first two
+failures in a row are retried after a minute. A download may take 20 seconds and 10 MB after decompression. The
+same kind of `EnvHttpProxyAgent` as for the service checks applies the proxy variables, `allowH2: false` and the
+operating system's certificates.
+
+`node-ical` parses the feed and expands recurring events. It reads feeds leniently, so `src/calendar/events.ts`
+adds the checks that keep a partial result from passing as a free day: the text must be a whole `VCALENDAR`, and
+an entry with an unreadable date or rule, an unknown time zone or an `RDATE` (which the library ignores) marks
+the content as incomplete. The library's warnings quote event content and are therefore muted.
+
+| Situation | Key |
+|-----------|-----|
+| An event is running | `NOW`, its title and when it ends |
+| The next event starts within ten minutes | That event in amber, even while another one is running |
+| Several events are running | The one that started last, so an event spanning days does not hide a meeting in it |
+| Several events start together | The one that ends first |
+| Latest fetch failed, a wake not yet followed by an answer, or content older than ten minutes | The event from the last content, dimmed and with an amber dot, for up to a day |
+| Nothing left, content complete and current | `NO EVENTS` |
+| Nothing to show and the latest fetch failed or the content is incomplete | `ERROR` |
+| Nothing to show and no answer yet, or a fetch after a wake still running | `...` |
+
+"Today" is the machine's local calendar day. All-day and cancelled events are left out.
 
 The shell wrapper creates the Claude files from status-line stdin and forwards the original payload to the configured status-line program.
 

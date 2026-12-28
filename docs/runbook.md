@@ -82,6 +82,17 @@ Each row is green (up), amber (slow) or red (`DOWN`), with the response time in 
 to open the first service that is down, otherwise the slowest slow one, otherwise the first.
 `docs/architecture.md` → *Data Access* lists which HTTP statuses count as up.
 
+### Next Event
+
+Add **Next Event** and paste the calendar's **Secret address in iCal format**, found on the web under Google
+Calendar → Settings → the calendar → *Integrate calendar*. Treat it like a password: anyone holding it can read the
+calendar. If it leaks, reset it on the same page. The field is masked, and the address is saved when you press
+Enter or leave the field.
+
+The key shows today's next event with its start and the time left, amber from ten minutes before the start, and
+`NOW` with the end time while it runs. Press it to open Google Calendar. `SET UP` means no address, `URL?` an
+address that is not `https://calendar.google.com/...`. `docs/architecture.md` → *Data Access* lists the other states.
+
 ### Verify
 
 - `npm run typecheck` exits 0.
@@ -108,7 +119,7 @@ to open the first service that is down, otherwise the slowest slow one, otherwis
 ## Tests
 
 The product test suite uses Node's test runner through `tsx`. It covers reader validation, reset-aware
-burn rate, local metric parsing/sampling, service checks against a localhost server, no-data rendering, and the harness check. Run `npm test` before
+burn rate, local metric parsing/sampling, service checks and calendar downloads against a localhost server, calendar recurrence, no-data rendering, and the harness check. Run `npm test` before
 changing reader or burn-rate behavior.
 
 ## Harness Operations
@@ -141,6 +152,15 @@ browser uses a proxy script the plugin does not read.
 
 **Fix:** Find `service check failed for` in the plugin log for the reason. For an internal host, add it to `NO_PROXY`
 in the environment Stream Deck starts with, then restart the Stream Deck app.
+
+### Next Event shows `ERROR` or an amber dot
+
+**Cause:** The calendar could not be downloaded or read completely.
+
+**Fix:** Find `calendar not up to date:` in the plugin log. `HTTP 404` or a response that is not a calendar means the
+address is wrong or was reset: copy it again. `timed out` or a code such as `ENOTFOUND` points to the network or proxy.
+`some entries could not be read` means an event uses something the plugin does not support, such as `RDATE`; the
+others are still shown.
 
 ### Reading is stale
 

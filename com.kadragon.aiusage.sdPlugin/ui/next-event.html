@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<script src="sdpi-components.js"></script>
+	</head>
+	<body>
+		<sdpi-item label="iCal address">
+			<sdpi-password setting="url" placeholder="Secret address in iCal format"></sdpi-password>
+		</sdpi-item>
+		<p class="sdpi-info">
+			In Google Calendar on the web, open Settings, choose the calendar and copy
+			"Secret address in iCal format". Anyone who has this address can read the calendar, so do not
+			share it; Stream Deck stores it in this key's settings. It is saved when you press Enter or
+			leave the field, and read about every 5 minutes while the key is visible. Press the key to
+			open Google Calendar.
+		</p>
+		<script>
+			// sdpi-password saves while typing. The plugin requests a saved address, so the field keeps the
+			// text to itself until it is committed.
+			const addressField = (event) => event.target.closest?.('sdpi-password[setting="url"]');
+			const commit = (event) => {
+				const field = addressField(event);
+				if (field) {
+					field.value = event.composedPath()[0].value;
+				}
+			};
+			document.addEventListener("input", (event) => addressField(event) && event.stopPropagation(), { capture: true });
+			document.addEventListener("focusout", commit);
+			// The Enter that ends an IME composition does not finish the address.
+			document.addEventListener("keydown", (event) => event.key === "Enter" && !event.isComposing && commit(event));
+		</script>
+	</body>
+</html>
