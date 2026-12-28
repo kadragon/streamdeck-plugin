@@ -75,7 +75,8 @@ Run `hc ls --json` to verify the local CLI and see the terminal list the key rea
 Add **Service Status** and enter up to three services in its Property Inspector: a short label and a full
 `http://` or `https://` URL each. **Slow above (ms)** sets when a response counts as slow (200–5000, default
 1000). A key without a URL shows `SET UP`; an entry that is not a full http(s) URL, or that contains a user
-name or password, shows `URL?`.
+name or password, shows `URL?`. A URL is saved, and first requested, when you press Enter or leave its field,
+so a half-typed address is never contacted.
 
 Each row is green (up), amber (slow) or red (`DOWN`), with the response time in milliseconds. Press the key
 to open the first service that is down, otherwise the slowest slow one, otherwise the first.

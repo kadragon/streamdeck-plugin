@@ -16,21 +16,12 @@ import { parseServices, parseSlowMs, toServiceRow, worstServiceUrl, type Service
 /** How often the visible URLs are looked over for a due check; the monitor owns the 60-second interval. */
 const TICK_MS = 5000;
 
-/**
- * How long the settings must stay unchanged before they are applied.
- *
- * The inspector saves on every keystroke, so applying each value would send requests to whatever hosts
- * the half-typed URLs happen to name.
- */
-const SETTINGS_SETTLE_MS = 1500;
-
 type KeyConfig = { services: Service[]; slowMs: number };
 
 /** Shows whether up to three web services respond and how fast; a press opens the worst one. */
 @action({ UUID: "com.kadragon.aiusage.service-status" })
 export class ServiceStatus extends SingletonAction<ServiceSettings> {
 	readonly #configs = new Map<string, KeyConfig>();
-	readonly #pendingSettings = new Map<string, NodeJS.Timeout>();
 	readonly #monitor: ServiceMonitor;
 	#ticker?: NodeJS.Timeout;
 
@@ -61,7 +52,6 @@ export class ServiceStatus extends SingletonAction<ServiceSettings> {
 	}
 
 	override onWillDisappear(ev: WillDisappearEvent<ServiceSettings>): void {
-		this.#cancelPendingSettings(ev.action.id);
 		this.#configs.delete(ev.action.id);
 		if ([...this.actions].length === 0) {
 			clearInterval(this.#ticker);
@@ -69,14 +59,14 @@ export class ServiceStatus extends SingletonAction<ServiceSettings> {
 		}
 	}
 
-	override onDidReceiveSettings(ev: DidReceiveSettingsEvent<ServiceSettings>): void {
-		this.#cancelPendingSettings(ev.action.id);
-		this.#pendingSettings.set(ev.action.id, setTimeout(() => {
-			this.#pendingSettings.delete(ev.action.id);
-			this.#applySettings(ev.action.id, ev.payload.settings);
-			this.#checkVisible();
-			this.#renderAll().catch((err) => streamDeck.logger.error("service status render failed", err));
-		}, SETTINGS_SETTLE_MS));
+	/**
+	 * Checks a changed URL at once. The inspector saves a URL only when the user commits it, so a
+	 * half-typed one, which could name someone else's host, never gets here.
+	 */
+	override async onDidReceiveSettings(ev: DidReceiveSettingsEvent<ServiceSettings>): Promise<void> {
+		this.#applySettings(ev.action.id, ev.payload.settings);
+		this.#checkVisible();
+		await this.#renderAll();
 	}
 
 	override async onKeyDown(ev: KeyDownEvent<ServiceSettings>): Promise<void> {
@@ -122,10 +112,5 @@ export class ServiceStatus extends SingletonAction<ServiceSettings> {
 
 	#applySettings(actionId: string, settings: ServiceSettings): void {
 		this.#configs.set(actionId, { services: parseServices(settings), slowMs: parseSlowMs(settings.slowMs) });
-	}
-
-	#cancelPendingSettings(actionId: string): void {
-		clearTimeout(this.#pendingSettings.get(actionId));
-		this.#pendingSettings.delete(actionId);
 	}
 }

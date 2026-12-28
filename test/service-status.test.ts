@@ -25,7 +25,7 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 /** Drives the action with fake timers and a scripted answer per URL. */
 function harness(context: TestContext) {
-	context.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+	context.mock.timers.enable({ apis: ["setInterval"] });
 	const warnings = context.mock.method(streamDeck.logger, "warn", () => {});
 	const opened: string[] = [];
 
@@ -57,8 +57,9 @@ function harness(context: TestContext) {
 			visible.splice(visible.indexOf(target), 1);
 			action.onWillDisappear({ action: target } as unknown as WillDisappearEvent<ServiceSettings>);
 		},
-		edit(target: ReturnType<typeof key>, settings: ServiceSettings) {
-			action.onDidReceiveSettings({ action: target, payload: { settings } } as unknown as DidReceiveSettingsEvent<ServiceSettings>);
+		async edit(target: ReturnType<typeof key>, settings: ServiceSettings) {
+			await action.onDidReceiveSettings({ action: target, payload: { settings } } as unknown as DidReceiveSettingsEvent<ServiceSettings>);
+			await flush();
 		},
 		press: (target: ReturnType<typeof key>) => action.onKeyDown({ action: target } as unknown as KeyDownEvent<ServiceSettings>),
 		async advance(ms: number) {
@@ -239,7 +240,7 @@ test("wake forgets earlier results and ignores a check still running from before
 	assert.equal(h.requests.length, 2);
 });
 
-test("settings are applied once typing stops, so half-typed URLs are never requested", async (context) => {
+test("a committed URL is checked at once and other edits send no request", async (context) => {
 	const h = harness(context);
 	const target = await h.show("key", {});
 	assert.match(target.face, />SET UP</);
@@ -247,17 +248,12 @@ test("settings are applied once typing stops, so half-typed URLs are never reque
 	assert.equal(target.alerts, 1);
 	assert.deepEqual(h.opened, []);
 
-	h.edit(target, { url1: "https://b.example.co" });
-	await h.advance(1000);
-	h.edit(target, { url1: B });
-	await h.advance(1000);
-	assert.deepEqual(h.requests, []);
-	await h.advance(500);
+	await h.edit(target, { url1: B });
 	assert.deepEqual(h.requests, [B]);
 	assert.match(target.face, />100</);
 
-	h.edit(target, { url1: C });
-	h.hide(target);
-	await h.advance(5000);
+	await h.edit(target, { label1: "Shop", url1: B, slowMs: 50 });
 	assert.deepEqual(h.requests, [B]);
+	assert.match(target.face, />Shop</);
+	assert.match(target.face, /#5A3D14/);
 });
