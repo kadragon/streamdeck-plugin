@@ -6,16 +6,28 @@ export type CalendarEvent = { title: string; start: number; end: number };
 /** `complete` is false when an entry could not be read, so an empty list does not prove a free day. */
 export type CalendarContent = { events: CalendarEvent[]; complete: boolean };
 
+/** Longer than any key can show; a title of any length would otherwise be measured on every redraw. */
+const MAX_TITLE_LENGTH = 100;
+
 type Entry = Pick<VEvent, "start" | "end" | "datetype" | "summary" | "status"> & { rdate?: unknown };
 
 /**
  * Lists the timed, non-cancelled occurrences touching a period, or `undefined` for text that is not a
- * whole calendar, such as a sign-in page or a download that was cut off.
+ * whole calendar, such as a sign-in page or a download that was cut off, or that the parser rejects.
  */
 export function readCalendar(ics: string, from: Date, to: Date): CalendarContent | undefined {
 	if (!/^\uFEFF?BEGIN:VCALENDAR\r?\n[^]*\nEND:VCALENDAR\s*$/.test(ics)) {
 		return undefined;
 	}
+	try {
+		return readEntries(ics, from, to);
+	} catch {
+		// The parser's message quotes the line it stopped at.
+		return undefined;
+	}
+}
+
+function readEntries(ics: string, from: Date, to: Date): CalendarContent {
 	const events: CalendarEvent[] = [];
 	let complete = true;
 
@@ -52,7 +64,8 @@ function readOccurrences(entry: Entry, from: Date, to: Date): { start: Date; end
 		return [];
 	}
 	// The library keeps an unreadable date as text, reads an unknown zone as local time and ignores RDATE.
-	if (!isDate(entry.start) || (entry.end !== undefined && !isDate(entry.end)) || !isKnownZone(entry.start.tz) || entry.rdate !== undefined) {
+	const dates = entry.end === undefined ? [entry.start] : [entry.start, entry.end];
+	if (!dates.every((date) => isDate(date) && isKnownZone(date.tz)) || entry.rdate !== undefined) {
 		return undefined;
 	}
 	try {
@@ -111,5 +124,6 @@ function plainText(value: ParameterValue | undefined): string {
 
 /** One line of text; control characters would make the key's SVG invalid. */
 function plainTitle(value: ParameterValue | undefined): string {
-	return plainText(value).replace(/[\s\u0000-\u001F\u007F\uFFFE\uFFFF]+/g, " ").trim() || "No title";
+	const title = plainText(value).replace(/[\s\u0000-\u001F\u007F\uFFFE\uFFFF]+/g, " ").trim();
+	return [...title].slice(0, MAX_TITLE_LENGTH).join("") || "No title";
 }

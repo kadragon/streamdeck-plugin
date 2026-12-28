@@ -162,7 +162,7 @@ the content as incomplete. The library's warnings quote event content and are th
 | The next event starts within ten minutes | That event in amber, even while another one is running |
 | Several events are running | The one that started last, so an event spanning days does not hide a meeting in it |
 | Several events start together | The one that ends first |
-| Latest fetch failed, or content older than ten minutes | The event from the last content, dimmed and with an amber dot, for up to a day |
+| Latest fetch failed, a wake not yet followed by an answer, or content older than ten minutes | The event from the last content, dimmed and with an amber dot, for up to a day |
 | Nothing left, content complete and current | `NO EVENTS` |
 | Nothing to show and the latest fetch failed or the content is incomplete | `ERROR` |
 | Nothing to show and no answer yet, or a fetch after a wake still running | `...` |

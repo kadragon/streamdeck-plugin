@@ -16,7 +16,7 @@ const DAY_MS = 24 * 60 * 60_000;
 /** What is known about one address. `failed` refers to the latest finished fetch. */
 export type CalendarReading = { content?: CalendarContent; old: boolean; failed: boolean };
 
-type FeedRecord = { startedAt: number; failures: number; problem?: string; content?: CalendarContent; contentAt: number };
+type FeedRecord = { startedAt: number; expired?: boolean; failures: number; problem?: string; content?: CalendarContent; contentAt: number };
 
 /** Fetches each address at most once per interval, however many keys show it, and keeps the last content. */
 export class CalendarFeeds {
@@ -48,11 +48,11 @@ export class CalendarFeeds {
 		}
 	}
 
-	/** Makes every address due and drops running fetches, e.g. on wake; the last content stays. */
+	/** Makes every address due and drops running fetches, e.g. on wake; the last content stays, marked as old. */
 	expire(): void {
 		this.#inFlight.clear();
 		for (const [address, record] of this.#records) {
-			this.#records.set(address, { ...record, startedAt: -Infinity });
+			this.#records.set(address, { ...record, startedAt: -Infinity, expired: true });
 		}
 	}
 
@@ -62,7 +62,7 @@ export class CalendarFeeds {
 			return { old: false, failed: false };
 		}
 		const age = Math.abs(this.now() - record.contentAt);
-		return { content: age < DAY_MS ? record.content : undefined, old: age > OLD_AFTER_MS, failed: record.failures > 0 };
+		return { content: age < DAY_MS ? record.content : undefined, old: record.expired === true || age > OLD_AFTER_MS, failed: record.failures > 0 };
 	}
 
 	#start(address: string): void {

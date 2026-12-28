@@ -2,6 +2,7 @@ import {
 	action,
 	SingletonAction,
 	streamDeck,
+	type Action,
 	type DidReceiveSettingsEvent,
 	type WillAppearEvent,
 	type WillDisappearEvent
@@ -90,14 +91,18 @@ export class NextEvent extends SingletonAction<CalendarSettings> {
 			return address instanceof URL ? address.href : [];
 		}));
 		for (const key of visible) {
-			const image = renderCalendar(this.#face(key.id));
-			if (key.isKey() && this.#images.get(key.id) !== image) {
-				this.#images.set(key.id, image);
-				key.setImage(image).catch(() => {
-					this.#images.delete(key.id);
-					streamDeck.logger.error("next event render failed");
-				});
-			}
+			this.#draw(key).catch(() => {
+				this.#images.delete(key.id);
+				streamDeck.logger.error("next event render failed");
+			});
+		}
+	}
+
+	async #draw(key: Action<CalendarSettings>): Promise<void> {
+		const image = renderCalendar(this.#face(key.id));
+		if (key.isKey() && this.#images.get(key.id) !== image) {
+			this.#images.set(key.id, image);
+			await key.setImage(image);
 		}
 	}
 

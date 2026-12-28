@@ -87,6 +87,7 @@ test("all-day and cancelled events are left out and titles become one plain line
 		...seoul("Cancelled", "20260311T100000", "20260311T110000", "STATUS:CANCELLED"),
 		...seoul("주간 회의\\, 1부\\n\u0007둘째 줄", "20260311T110000", "20260311T120000")
 	), ["주간 회의, 1부 둘째 줄 11:00"]);
+	assert.deepEqual(read(...seoul("😀".repeat(50_000), "20260311T110000", "20260311T120000")), [`${"😀".repeat(100)} 11:00`]);
 	assert.deepEqual(read(...seoul("", "20260311T110000", "20260311T120000")), ["No title 11:00"]);
 });
 
@@ -94,11 +95,14 @@ test("text that is not a whole calendar is refused and unreadable entries are re
 	const warn = context.mock.method(console, "warn", () => {});
 	const from = new Date(at("00:00"));
 	const to = new Date(at("23:59"));
-	for (const text of ["", "<!DOCTYPE html><title>Sign in</title>", calendar(...seoul("Cut", "20260311T100000", "20260311T110000")).slice(0, -20)]) {
+	for (const text of ["", "<!DOCTYPE html><title>Sign in</title>", calendar(...seoul("Cut", "20260311T100000", "20260311T110000")).slice(0, -20),
+		// The parser throws on a repeated start.
+		calendar(...vevent("Twice", "DTSTART:20260311T010000Z", "DTSTART:20260311T020000Z"))]) {
 		assert.equal(readCalendar(text, from, to), undefined, text);
 	}
 	const start = "DTSTART:20260311T010000Z";
-	for (const lines of [["DTSTART:soon"], [start, "RRULE:FREQ=SOMETIMES"], [start, "RDATE:20260312T010000Z"], ["DTSTART;TZID=Nowhere/Special:20260311T010000"]]) {
+	for (const lines of [["DTSTART:soon"], [start, "RRULE:FREQ=SOMETIMES"], [start, "RDATE:20260312T010000Z"], ["DTSTART;TZID=Nowhere/Special:20260311T010000"],
+		[start, "DTEND;TZID=Nowhere/Special:20260311T120000"]]) {
 		const good = seoul("Good", "20260311T200000", "20260311T210000");
 		const content = readCalendar(calendar(...vevent("Hidden", ...lines), ...good), from, to);
 		assert.equal(content?.complete, false, lines.join());
@@ -321,8 +325,11 @@ test("a failure keeps the last events marked as old and never claims a free day"
 	assert.match(target.face, />Review</);
 	assert.doesNotMatch(target.face, /<circle/);
 
-	answers.set(ADDRESS, { ok: true, ics: `<html>${SECRET} Review</html>` });
+	answers.set(ADDRESS, { ok: true, ics: calendar(...vevent("Review", "DTSTART:20260311T010000Z", "DTSTART:20260311T020000Z")) });
 	await advance(5 * MINUTE);
+	assert.match(target.face, /<circle[^]*>Review</);
+	answers.set(ADDRESS, { ok: true, ics: `<html>${SECRET} Review</html>` });
+	await advance(MINUTE);
 	assert.match(target.face, /<circle[^]*>Review</);
 	await advance(60 * MINUTE);
 	assert.match(target.face, />ERROR</);
@@ -355,4 +362,9 @@ test("waking fetches at once, marks what is shown as old and ignores the fetch f
 	await flush();
 	assert.match(target.face, />Moved</);
 	assert.doesNotMatch(target.face, /<circle/);
+
+	// However short the sleep, what was read before it is not current.
+	answers.set(ADDRESS, new Promise(() => {}));
+	await sleep(MINUTE);
+	assert.match(target.face, /<circle[^]*>Moved</);
 });
