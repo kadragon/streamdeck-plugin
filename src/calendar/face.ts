@@ -1,33 +1,45 @@
 import type { CalendarEvent } from "./events";
 import type { CalendarReading } from "./feed";
 
+/** One configured calendar: what is known about it, or that its address cannot be used. */
+export type CalendarSource = CalendarReading | "invalid";
+
 /** From this long before its start, an event turns amber and replaces a running one. */
 const SOON_MS = 10 * 60_000;
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 
-/** What the key shows. `old` marks an event read before the latest failure or too long ago. */
+/** What the key shows. `old` marks an event chosen while a calendar was not read or not up to date. */
 export type CalendarFace =
 	| { state: "setup" | "invalid" | "loading" | "failed" | "none" }
 	| { state: "upcoming" | "soon" | "running"; title: string; time: string; detail: string; old: boolean };
 
 /**
- * Turns what is known about a calendar into a face.
+ * Turns what is known about the calendars of a key into a face.
  *
- * "No events" is claimed only for content that is complete, current and followed by no failure.
+ * "No events" is claimed only when the content of every calendar is complete, current and followed by
+ * no failure.
  */
-export function calendarFace({ content, old, failed }: CalendarReading, now: number): CalendarFace {
-	const chosen = content && chooseEvent(content.events, now);
+export function calendarFace(sources: CalendarSource[], now: number): CalendarFace {
+	if (sources.length === 0) {
+		return { state: "setup" };
+	}
+	const readings = sources.filter((source) => source !== "invalid");
+	const hasInvalid = readings.length < sources.length;
+	const chosen = chooseEvent(mergeEvents(readings), now);
 	if (chosen === undefined) {
-		if (failed || content?.complete === false) {
+		if (readings.some(({ content, failed }) => failed || content?.complete === false)) {
 			return { state: "failed" };
 		}
-		return { state: content === undefined || old ? "loading" : "none" };
+		if (readings.some(({ content, old }) => content === undefined || old)) {
+			return { state: "loading" };
+		}
+		return { state: hasInvalid ? "invalid" : "none" };
 	}
 
 	const { title, start, end } = chosen;
-	const isOld = old || failed;
+	const isOld = hasInvalid || readings.some((reading) => !isCurrent(reading));
 	if (start <= now) {
 		return { state: "running", title, time: "NOW", detail: `ends ${formatEnd(end, now)}`, old: isOld };
 	}
@@ -38,6 +50,22 @@ export function calendarFace({ content, old, failed }: CalendarReading, now: num
 		detail: `in ${formatRemaining(start - now)}`,
 		old: isOld
 	};
+}
+
+function isCurrent({ content, old, failed }: CalendarReading): boolean {
+	return content !== undefined && !old && !failed;
+}
+
+/**
+ * Events of all calendars, without the outdated copies of an event that a current calendar has as well:
+ * it may have moved since. Copies in current calendars all stay, since nothing tells which one lags, and
+ * dropping the right one could hide the event. Only one event is ever shown.
+ */
+function mergeEvents(readings: CalendarReading[]): CalendarEvent[] {
+	const eventsOf = (some: CalendarReading[]) => some.flatMap(({ content }) => content?.events ?? []);
+	const current = eventsOf(readings.filter(isCurrent));
+	const known = new Set(current.map(({ id }) => id));
+	return [...current, ...eventsOf(readings.filter((reading) => !isCurrent(reading))).filter(({ id }) => !known.has(id))];
 }
 
 /**

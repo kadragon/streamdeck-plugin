@@ -19,7 +19,7 @@ src/actions/weekly-limit.ts    # Settings, lifecycle, ticker, source selection
 src/actions/system-metrics.ts  # Windows-only lifecycle, shared refresh interval, wake refresh
 src/actions/hc-agent-status.ts # Visible-key polling and HC status rendering
 src/actions/service-status.ts  # Service settings, visible-key polling, opening the worst service
-src/actions/next-event.ts      # Calendar address, visible-key polling, opening the calendar page
+src/actions/next-event.ts      # Calendar addresses, visible-key polling, opening the calendar page
 src/render.ts                  # Pure SVG key-face rendering and time formatting
 src/metrics/windows.ts         # Local PowerShell/Get-Counter and nvidia-smi reader
 src/metrics/types.ts           # Supported local system metric names
@@ -31,7 +31,7 @@ src/calendar/address.ts        # The only accepted calendar host
 src/calendar/fetch.ts          # Bounded download of one private iCal address
 src/calendar/events.ts         # Occurrences of a period, expanded by node-ical
 src/calendar/feed.ts           # Shared per-address fetch schedule and last content
-src/calendar/face.ts           # Choice of the event to show and the texts of the key
+src/calendar/face.ts           # Merge of the calendars, choice of the event to show and the texts of the key
 src/error-message.ts           # Error cause chain flattened for logs
 src/usage/types.ts             # Reading/sample contracts and no-data error
 src/usage/burn-rate.ts         # Reset-aware burn-rate projection
@@ -45,7 +45,7 @@ com.kadragon.aiusage.sdPlugin/
   ui/weekly-limit.html         # Property Inspector settings
   ui/system-monitor.html       # Local system metric selector
   ui/service-status.html       # Service labels, URLs and slow threshold
-  ui/next-event.html           # Private iCal address
+  ui/next-event.html           # Private iCal addresses, added and removed per key
   layouts/system-monitor.json  # Stream Deck+ dial feedback layout
   imgs/                        # Checked-in package artwork
   bin/                         # Generated build output; do not edit
@@ -141,10 +141,13 @@ The checks use their own `EnvHttpProxyAgent` with the same `HTTP_PROXY`, `HTTPS_
 `NO_PROXY`; even `localhost` is proxied otherwise. The agent also trusts the operating system's certificate
 store, because a service signed by a private CA would otherwise show as down while the browser opens it.
 
-Next Event downloads the private iCal address of one Google calendar, entered in the Property Inspector. That
-address is a secret: anyone holding it can read the calendar. Only `https://calendar.google.com` is accepted,
-redirects are followed only within that host, and logs name the kind of failure without the address, the
-underlying error message or any event content. The address is stored in the key's Stream Deck settings.
+Next Event downloads the private iCal addresses of one or more Google calendars, entered in the Property
+Inspector. Such an address is a secret: anyone holding it can read the calendar. Only
+`https://calendar.google.com` is accepted, redirects are followed only within that host, and logs name the kind of failure without the address, the
+underlying error message or any event content. A calendar is logged by its position in the inspector, such as
+`calendar 2`. The addresses are stored in the key's Stream Deck settings: the first one in `url`, where versions
+with a single calendar kept theirs, and the others in `more`. The optional names are for the inspector only. The
+inspector offers at most ten calendars per key, because each is a download of up to 10 MB every five minutes.
 
 An address is fetched every five minutes while a key showing it is visible, and at once on wake. The first two
 failures in a row are retried after a minute. A download may take 20 seconds and 10 MB after decompression. The
@@ -156,16 +159,21 @@ adds the checks that keep a partial result from passing as a free day: the text 
 an entry with an unreadable date or rule, an unknown time zone or an `RDATE` (which the library ignores) marks
 the content as incomplete. The library's warnings quote event content and are therefore muted.
 
+The events of all calendars of a key are merged before one is chosen. Copies of an event in several calendars
+share its UID and original start. A copy in a calendar that is not up to date is dropped when an up-to-date one has
+the event as well, because it may have moved since. Between up-to-date copies the usual choice decides.
+
 | Situation | Key |
 |-----------|-----|
 | An event is running | `NOW`, its title and when it ends |
 | The next event starts within ten minutes | That event in amber, even while another one is running |
 | Several events are running | The one that started last, so an event spanning days does not hide a meeting in it |
 | Several events start together | The one that ends first |
-| Latest fetch failed, a wake not yet followed by an answer, or content older than ten minutes | The event from the last content, dimmed and with an amber dot, for up to a day |
-| Nothing left, content complete and current | `NO EVENTS` |
-| Nothing to show and the latest fetch failed or the content is incomplete | `ERROR` |
-| Nothing to show and no answer yet, or a fetch after a wake still running | `...` |
+| An event to show, but for any calendar the latest fetch failed, no answer has come yet (at first or after a wake), the content is older than ten minutes or the address is invalid | The event, dimmed and with an amber dot; the last content of a calendar is used for up to a day |
+| Nothing left, content of every calendar complete and current | `NO EVENTS` |
+| Nothing to show and for any calendar the latest fetch failed or the content is incomplete | `ERROR` |
+| Otherwise nothing to show and for any calendar no answer yet, or a fetch after a wake still running | `...` |
+| Otherwise nothing to show and any address invalid | `URL?` |
 
 "Today" is the machine's local calendar day. All-day and cancelled events are left out.
 

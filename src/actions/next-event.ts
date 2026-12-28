@@ -9,7 +9,7 @@ import {
 } from "@elgato/streamdeck";
 
 import { CALENDAR_PAGE, parseCalendarUrl } from "../calendar/address";
-import { calendarFace, type CalendarFace } from "../calendar/face";
+import { calendarFace, type CalendarSource } from "../calendar/face";
 import { CalendarFeeds } from "../calendar/feed";
 import { fetchCalendar, type CalendarFetch } from "../calendar/fetch";
 import { renderCalendar } from "../render";
@@ -17,18 +17,26 @@ import { renderCalendar } from "../render";
 /** How often the remaining time is redrawn and a due fetch looked for; the feeds own the 5-minute interval. */
 const TICK_MS = 5000;
 
-/** `url` is the private iCal address, a secret: anyone holding it can read the calendar. */
-type CalendarSettings = { url?: string };
+/**
+ * The calendars in inspector order: `url` is the first one, where versions with a single calendar kept
+ * theirs, and `more` the rest. A blank address keeps its place, so positions match the inspector.
+ *
+ * An address is a secret: anyone holding it can read the calendar. The inspector also saves a `name`
+ * for each calendar, which only the inspector shows.
+ */
+type CalendarSettings = { url?: string; more?: { url?: string }[] };
 
 /**
- * Shows the next Google Calendar event of today; a press opens the calendar.
+ * Shows the next event of today across Google calendars; a press opens the calendar.
  *
  * Nothing here may log settings, faces or error details, which can hold the address or event content.
  */
 @action({ UUID: "com.kadragon.aiusage.next-event" })
 export class NextEvent extends SingletonAction<CalendarSettings> {
-	/** The usable address per key, or the state shown instead of one. */
-	readonly #addresses = new Map<string, URL | "setup" | "invalid">();
+	/** The calendars per key with their position in the inspector, blank ones left out. */
+	readonly #calendars = new Map<string, { position: number; address: URL | "invalid" }[]>();
+	/** The problems last logged per key, so an outage is logged once. Kept while a key is hidden. */
+	readonly #problems = new Map<string, string[]>();
 	/** The last image per key, so a tick that changes nothing sends nothing. */
 	readonly #images = new Map<string, string>();
 	readonly #feeds: CalendarFeeds;
@@ -40,12 +48,7 @@ export class NextEvent extends SingletonAction<CalendarSettings> {
 		private readonly now = () => Date.now()
 	) {
 		super();
-		this.#feeds = new CalendarFeeds(fetchIcs, (problem) => {
-			if (problem !== undefined) {
-				streamDeck.logger.warn(`calendar not up to date: ${problem}`);
-			}
-			this.#update();
-		}, now);
+		this.#feeds = new CalendarFeeds(fetchIcs, () => this.#update(), now);
 	}
 
 	override async onWillAppear(ev: WillAppearEvent<CalendarSettings>): Promise<void> {
@@ -60,7 +63,7 @@ export class NextEvent extends SingletonAction<CalendarSettings> {
 	}
 
 	override onWillDisappear(ev: WillDisappearEvent<CalendarSettings>): void {
-		this.#addresses.delete(ev.action.id);
+		this.#calendars.delete(ev.action.id);
 		if ([...this.actions].length === 0) {
 			clearInterval(this.#ticker);
 			this.#ticker = undefined;
@@ -86,11 +89,10 @@ export class NextEvent extends SingletonAction<CalendarSettings> {
 	/** Starts the fetches that are due and redraws every visible key whose face changed. */
 	#update(): void {
 		const visible = [...this.actions];
-		this.#feeds.fetchDue(visible.flatMap(({ id }) => {
-			const address = this.#addresses.get(id);
-			return address instanceof URL ? address.href : [];
-		}));
+		this.#feeds.fetchDue(visible.flatMap(({ id }) => (this.#calendars.get(id) ?? [])
+			.flatMap(({ address }) => address === "invalid" ? [] : address.href)));
 		for (const key of visible) {
+			this.#logProblems(key.id);
 			this.#draw(key).catch(() => {
 				this.#images.delete(key.id);
 				streamDeck.logger.error("next event render failed");
@@ -99,20 +101,35 @@ export class NextEvent extends SingletonAction<CalendarSettings> {
 	}
 
 	async #draw(key: Action<CalendarSettings>): Promise<void> {
-		const image = renderCalendar(this.#face(key.id));
+		const image = renderCalendar(calendarFace((this.#calendars.get(key.id) ?? []).map(({ address }) => this.#source(address)), this.now()));
 		if (key.isKey() && this.#images.get(key.id) !== image) {
 			this.#images.set(key.id, image);
 			await key.setImage(image);
 		}
 	}
 
-	#face(actionId: string): CalendarFace {
-		const address = this.#addresses.get(actionId) ?? "setup";
-		return address instanceof URL ? calendarFace(this.#feeds.reading(address.href), this.now()) : { state: address };
+	#source(address: URL | "invalid"): CalendarSource {
+		return address === "invalid" ? address : this.#feeds.reading(address.href);
+	}
+
+	/** Names a calendar by its position only; its address and its name stay out of the log. */
+	#logProblems(actionId: string): void {
+		const problems = (this.#calendars.get(actionId) ?? []).flatMap(({ position, address }) => {
+			const source = this.#source(address);
+			const problem = source === "invalid" ? "the address is not on the calendar host" : source.problem;
+			return problem === undefined ? [] : `calendar ${position} not up to date: ${problem}`;
+		});
+		const logged = this.#problems.get(actionId) ?? [];
+		this.#problems.set(actionId, problems);
+		for (const problem of problems.filter((line) => !logged.includes(line))) {
+			streamDeck.logger.warn(problem);
+		}
 	}
 
 	#applySettings(actionId: string, settings: CalendarSettings): void {
-		const entered = settings.url?.trim() ?? "";
-		this.#addresses.set(actionId, entered === "" ? "setup" : parseCalendarUrl(entered) ?? "invalid");
+		this.#calendars.set(actionId, [settings, ...settings.more ?? []].flatMap(({ url }, index) => {
+			const entered = url?.trim() ?? "";
+			return entered === "" ? [] : { position: index + 1, address: parseCalendarUrl(entered) ?? "invalid" };
+		}));
 	}
 }
