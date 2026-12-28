@@ -1,0 +1,115 @@
+import { expandRecurringEvent, sync, type DateWithTimeZone, type ParameterValue, type VEvent } from "node-ical";
+
+/** One timed occurrence, in epoch milliseconds. */
+export type CalendarEvent = { title: string; start: number; end: number };
+
+/** `complete` is false when an entry could not be read, so an empty list does not prove a free day. */
+export type CalendarContent = { events: CalendarEvent[]; complete: boolean };
+
+type Entry = Pick<VEvent, "start" | "end" | "datetype" | "summary" | "status"> & { rdate?: unknown };
+
+/**
+ * Lists the timed, non-cancelled occurrences touching a period, or `undefined` for text that is not a
+ * whole calendar, such as a sign-in page or a download that was cut off.
+ */
+export function readCalendar(ics: string, from: Date, to: Date): CalendarContent | undefined {
+	if (!/^\uFEFF?BEGIN:VCALENDAR\r?\n[^]*\nEND:VCALENDAR\s*$/.test(ics)) {
+		return undefined;
+	}
+	const events: CalendarEvent[] = [];
+	let complete = true;
+
+	const warned = withoutLibraryWarnings(() => {
+		for (const component of Object.values(sync.parseICS(ics))) {
+			if (component?.type !== "VEVENT") {
+				continue;
+			}
+			const { recurrences = {}, ...series } = component;
+			// A lone override stands in for a missing series and is among `recurrences` as well.
+			const entries: Entry[] = [...new Set(Object.values(recurrences))];
+			if (series.recurrenceid === undefined) {
+				entries.push(series);
+			}
+			for (const entry of entries) {
+				const isSeries = entry === series;
+				const occurrences = readOccurrences(entry, from, to);
+				complete &&= occurrences !== undefined;
+				for (const { start, end } of occurrences ?? []) {
+					// Moved and cancelled occurrences are entries of their own.
+					if (!isSeries || recurrences[start.toISOString()] === undefined) {
+						events.push({ title: plainTitle(entry.summary ?? series.summary), start: start.getTime(), end: end.getTime() });
+					}
+				}
+			}
+		}
+	});
+	return { events, complete: complete && !warned };
+}
+
+/** Occurrences of one entry on its own, or `undefined` when it cannot be read. */
+function readOccurrences(entry: Entry, from: Date, to: Date): { start: Date; end: Date }[] | undefined {
+	if (plainText(entry.status).toUpperCase() === "CANCELLED" || entry.datetype === "date") {
+		return [];
+	}
+	// The library keeps an unreadable date as text, reads an unknown zone as local time and ignores RDATE.
+	if (!isDate(entry.start) || (entry.end !== undefined && !isDate(entry.end)) || !isKnownZone(entry.start.tz) || entry.rdate !== undefined) {
+		return undefined;
+	}
+	try {
+		return expandRecurringEvent(entry as VEvent, { from, to, expandOngoing: true, includeOverrides: false });
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Runs the parser with its `console.warn` calls muted, because they quote event content, and tells
+ * whether it warned about anything other than an outdated revision. The parser runs synchronously,
+ * so nobody else's warning is lost.
+ */
+function withoutLibraryWarnings(run: () => void): boolean {
+	const original = console.warn;
+	let warned = false;
+	console.warn = (message: unknown) => {
+		warned ||= !String(message).startsWith("[node-ical] Ignoring older ");
+	};
+	try {
+		run();
+	} finally {
+		console.warn = original;
+	}
+	return warned;
+}
+
+function isDate(value: unknown): value is DateWithTimeZone {
+	return value instanceof Date && !Number.isNaN(value.getTime());
+}
+
+const knownZones = new Map<string, boolean>();
+
+function isKnownZone(zone: string | undefined): boolean {
+	if (zone === undefined) {
+		return true;
+	}
+	let known = knownZones.get(zone);
+	if (known === undefined) {
+		try {
+			new Intl.DateTimeFormat("en", { timeZone: zone });
+			known = true;
+		} catch {
+			known = false;
+		}
+		knownZones.set(zone, known);
+	}
+	return known;
+}
+
+/** A property value, which the library wraps in an object when the line has parameters. */
+function plainText(value: ParameterValue | undefined): string {
+	return String(typeof value === "object" ? value.val : value ?? "");
+}
+
+/** One line of text; control characters would make the key's SVG invalid. */
+function plainTitle(value: ParameterValue | undefined): string {
+	return plainText(value).replace(/[\s\u0000-\u001F\u007F\uFFFE\uFFFF]+/g, " ").trim() || "No title";
+}

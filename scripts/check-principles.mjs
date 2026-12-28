@@ -46,11 +46,13 @@ function collectTypeScript(directory) {
 const TOKEN_FILE = path.join("src", "usage", "codex-api.ts");
 
 /**
- * The only source files allowed to open a socket. The second one requests URLs the user types in, so
- * it must never see the token: the rules below keep credentials and imports of the token file out.
+ * The only source files allowed to open a socket. The second and third request addresses the user
+ * enters, so they must never see the token: the rules below keep credentials and imports of the token
+ * file out.
  */
 const SERVICE_CHECK_FILE = path.join("src", "services", "check.ts");
-const NETWORK_EGRESS_FILES = [TOKEN_FILE, SERVICE_CHECK_FILE];
+const CALENDAR_FETCH_FILE = path.join("src", "calendar", "fetch.ts");
+const NETWORK_EGRESS_FILES = [TOKEN_FILE, SERVICE_CHECK_FILE, CALENDAR_FETCH_FILE];
 
 /** Reading, naming or sending a credential, in the spellings the token file itself uses. */
 const CREDENTIAL_PATTERN = /\baccess_?token\b|["'`]auth\.json["'`]|["'`]?\bauthorization\b["'`]?\s*:|\bBearer\b/i;
@@ -62,11 +64,13 @@ const CREDENTIAL_PATTERN = /\baccess_?token\b|["'`]auth\.json["'`]|["'`]?\bautho
  * The list covers the spellings a real egress would take, not just the obvious one — `https.request`
  * and `http.get` are as easy to reach for as `http.request`, and an import quoted with `'` or
  * deferred through `import()`/`require()` is the same import. A guard that only catches the form
- * already in the codebase enforces nothing.
+ * already in the codebase enforces nothing. `fromURL` is node-ical's own downloader, which has neither
+ * the proxy support nor the limits of the calendar fetch.
  */
 const NETWORK_CLIENT_PATTERNS = [
 	/\bfetch\s*\(/,
 	/\baxios\b/,
+	/\bfromURL\b/,
 	/\bhttps?\.(request|get)\s*\(/,
 	/\bhttp2\.connect\s*\(/,
 	/\bnet\.(connect|createConnection)\s*\(/,
@@ -81,8 +85,8 @@ for (const relativePath of sourceFiles) {
 	const content = read(relativePath);
 	if (!NETWORK_EGRESS_FILES.includes(relativePath) && NETWORK_CLIENT_PATTERNS.some((pattern) => pattern.test(content))) {
 		failures.push({
-			message: relativePath + " opens a network client outside " + NETWORK_EGRESS_FILES.join(" and "),
-			fix: "Send unauthenticated service checks through src/services/check.ts and Codex usage through src/usage/codex-api.ts, or inject a transport the caller supplies.",
+			message: relativePath + " opens a network client outside " + NETWORK_EGRESS_FILES.join(", "),
+			fix: "Send unauthenticated service checks through src/services/check.ts, calendar downloads through src/calendar/fetch.ts and Codex usage through src/usage/codex-api.ts, or inject a transport the caller supplies.",
 			ref: "AGENTS.md"
 		});
 	}
@@ -93,10 +97,10 @@ for (const relativePath of sourceFiles) {
 			ref: "AGENTS.md"
 		});
 	}
-	if (relativePath === SERVICE_CHECK_FILE && /["'`][^"'`]*\/usage\//.test(content)) {
+	if (relativePath !== TOKEN_FILE && NETWORK_EGRESS_FILES.includes(relativePath) && /["'`][^"'`]*\/usage\//.test(content)) {
 		failures.push({
 			message: relativePath + " imports from src/usage",
-			fix: "Keep the service checks independent of the module that holds the Codex OAuth bearer token.",
+			fix: "Keep the service checks and the calendar fetch independent of the module that holds the Codex OAuth bearer token.",
 			ref: "AGENTS.md"
 		});
 	}
@@ -121,6 +125,13 @@ requireText(
 	/new EnvHttpProxyAgent\(\{[^}]*allowH2:\s*false/,
 	"Service check dispatcher does not pin HTTP/1.1 with allowH2: false",
 	"Keep allowH2: false. A bundled h2 request fails with 'http2.connect is not a function', which would show every h2 service as down.",
+	"docs/architecture.md"
+);
+requireText(
+	"src/calendar/fetch.ts",
+	/new EnvHttpProxyAgent\(\{[^}]*allowH2:\s*false/,
+	"Calendar dispatcher does not pin HTTP/1.1 with allowH2: false",
+	"Keep allowH2: false. A bundled h2 request fails with 'http2.connect is not a function', so no calendar would ever load.",
 	"docs/architecture.md"
 );
 requireText(

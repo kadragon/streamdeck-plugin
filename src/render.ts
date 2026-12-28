@@ -1,4 +1,5 @@
 import type { BreakTimerView } from "./break-timer/state";
+import type { CalendarFace } from "./calendar/face";
 import type { HcAgentStatusReading, HcDisplayMode } from "./hc/status";
 import { isPlausibleReading, normalizeDiskDrive, SYSTEM_METRIC_UNITS, type SystemMetricKind, type SystemMetricUnit } from "./metrics/types";
 import type { ServiceRow } from "./services/status";
@@ -234,10 +235,7 @@ const SERVICE_LABEL_MIN_SIZE = 17;
  */
 export function renderServiceStatus(rows: ServiceRow[]): string {
 	if (rows.length === 0) {
-		return keyImage("#0B1220", `<g font-family="${KEY_FONT_FAMILY}" text-anchor="middle" font-weight="700">
-<text x="72" y="66" fill="#9AA0A8" font-size="21">SERVICES</text>
-<text x="72" y="98" fill="#F2F4F7" font-size="30">SET UP</text>
-</g>`);
+		return renderNotice("SERVICES", "SET UP");
 	}
 
 	const height = (SIZE - SERVICE_ROW_GAP * (rows.length + 1)) / rows.length;
@@ -245,6 +243,72 @@ export function renderServiceStatus(rows: ServiceRow[]): string {
 	return keyImage("#0B1220", `<g font-family="${KEY_FONT_FAMILY}" font-weight="700">
 ${bands.join("\n")}
 </g>`);
+}
+
+/** A key without data to draw: what it is about over the one thing to say. */
+function renderNotice(subject: string, message: string, color = "#F2F4F7"): string {
+	return keyImage("#0B1220", `<g font-family="${KEY_FONT_FAMILY}" text-anchor="middle" font-weight="700">
+<text x="72" y="66" fill="#9AA0A8" font-size="21">${subject}</text>
+<text x="72" y="98" fill="${color}" font-size="${fitFontSize(1, 30, 20, textWidthRatio([...message]))}">${message}</text>
+</g>`);
+}
+
+const CALENDAR_COLORS: Record<Extract<CalendarFace, { title: string }>["state"], { accent: string; background: string }> = {
+	upcoming: { accent: "#8FB0FF", background: SYSTEM_NEUTRAL_BACKGROUND },
+	soon: { accent: SYSTEM_AMBER_COLOR, background: "#6B430C" },
+	running: { accent: SYSTEM_GOOD_COLOR, background: SYSTEM_GOOD_BACKGROUND }
+};
+
+/** Title sizes to try in order; the smaller one still leaves 14px letters on a 96px Stream Deck Neo key. */
+const CALENDAR_TITLE_FITS = [{ size: 27, lines: 2 }, { size: 21, lines: 3 }];
+const CALENDAR_TITLE_MIDDLE = 73;
+
+/** Builds the next event key: start time, title and remaining time, or a notice without an event. */
+export function renderCalendar(face: CalendarFace): string {
+	switch (face.state) {
+		case "setup": return renderNotice("CALENDAR", "SET UP");
+		case "invalid": return renderNotice("CALENDAR", "URL?");
+		case "loading": return renderNotice("CALENDAR", "...");
+		case "failed": return renderNotice("CALENDAR", "ERROR", DANGER_COLOR);
+		case "none": return renderNotice("TODAY", "NO EVENTS");
+	}
+
+	const { accent, background } = CALENDAR_COLORS[face.state];
+	const opacity = face.old ? STALE_OPACITY : 1;
+	const fits = CALENDAR_TITLE_FITS.map(({ size, lines }) => ({ size, ...wrapText(face.title, size, lines) }));
+	const { size, lines } = fits.find((fit) => !fit.cut && !fit.split) ?? fits.find((fit) => !fit.cut) ?? fits[fits.length - 1]!;
+	const lineHeight = size * 1.2;
+	const firstBaseline = CALENDAR_TITLE_MIDDLE + size * 0.36 - ((lines.length - 1) * lineHeight) / 2;
+	const title = lines.map((line, index) => `<text x="72" y="${round(firstBaseline + index * lineHeight)}" fill="#F2F4F7" font-size="${size}">${escapeText(line)}</text>`);
+
+	return keyImage(background, `<g font-family="${KEY_FONT_FAMILY}" text-anchor="middle" font-weight="700">
+<text x="72" y="30" fill="${accent}" font-size="27" opacity="${opacity}" ${TABULAR_DIGITS}>${face.time}</text>
+${face.old ? `<circle cx="129" cy="21" r="6" fill="${STALE_COLOR}"/>` : ""}
+${title.join("\n")}
+<text x="72" y="134" fill="${accent}" font-size="${fitFontSize(1, 25, 18, textWidthRatio([...face.detail]))}" opacity="${opacity}" ${TABULAR_DIGITS}>${face.detail}</text>
+</g>`);
+}
+
+/** Breaks text into lines, at spaces unless a word had to be `split`, and ends with an ellipsis when `cut`. */
+function wrapText(text: string, size: number, maxLines: number): { lines: string[]; cut: boolean; split: boolean } {
+	const lines: string[] = [];
+	let split = false;
+	let rest = [...text];
+	while (rest.length > 0 && lines.length < maxLines) {
+		let count = rest.length;
+		while (count > 1 && textWidthRatio(rest.slice(0, count)) * size > TEXT_MAX_WIDTH) {
+			count -= 1;
+		}
+		if (count < rest.length && lines.length < maxLines - 1) {
+			const space = rest.lastIndexOf(" ", count);
+			split ||= space <= 0;
+			count = space > 0 ? space : count;
+		}
+		lines.push(rest.slice(0, count).join(""));
+		rest = [...rest.slice(count).join("").trimStart()];
+	}
+	const cut = rest.length > 0;
+	return { lines: cut ? lines.with(-1, `${[...lines[lines.length - 1]!].slice(0, -1).join("").trimEnd()}…`) : lines, cut, split };
 }
 
 function renderServiceRow(row: ServiceRow, y: number, height: number, sideBySide: boolean): string {
