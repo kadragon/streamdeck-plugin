@@ -135,10 +135,10 @@ test("faces show the start and time left, turn amber at ten minutes and show the
 	const events = [{ id: "review", title: "Review", start: at("14:00"), end: at("15:30") }];
 	const face = (now: number, state: object = {}) => calendarFace([{ content: { events, complete: true }, old: false, failed: false, ...state }], now);
 
-	assert.deepEqual(face(at("11:35")), { state: "upcoming", title: "Review", time: "14:00", detail: "in 2h 25m", old: false });
-	assert.deepEqual(face(at("13:50") - 1), { state: "upcoming", title: "Review", time: "14:00", detail: "in 11m", old: false });
-	assert.deepEqual(face(at("13:50")), { state: "soon", title: "Review", time: "14:00", detail: "in 10m", old: false });
-	assert.deepEqual(face(at("14:00")), { state: "running", title: "Review", time: "NOW", detail: "ends 15:30", old: false });
+	assert.deepEqual(face(at("11:35")), { state: "upcoming", title: "Review", time: "14:00", detail: "in 2h 25m", old: false, overlaps: false });
+	assert.deepEqual(face(at("13:50") - 1), { state: "upcoming", title: "Review", time: "14:00", detail: "in 11m", old: false, overlaps: false });
+	assert.deepEqual(face(at("13:50")), { state: "soon", title: "Review", time: "14:00", detail: "in 10m", old: false, overlaps: false });
+	assert.deepEqual(face(at("14:00")), { state: "running", title: "Review", time: "NOW", detail: "ends 15:30", old: false, overlaps: false });
 	assert.deepEqual(face(at("15:30")), { state: "none" });
 
 	// Only complete, current content after a successful fetch may say that nothing is left.
@@ -190,6 +190,44 @@ test("several calendars share one face, and only all of them together prove a fr
 	assert.equal(face(moved, tomorrow), "Sync");
 });
 
+test("an overlap is claimed only for different events sharing time in what is left of today, with every calendar read", () => {
+	const event = (title: string, start: number, end: number, id = title) => ({ id, title, start, end });
+	const reading = (events: ReturnType<typeof event>[], state: object = {}) =>
+		({ content: { events, complete: true }, old: false, failed: false, ...state });
+	const overlaps = (now: number, ...sources: CalendarSource[]) => (calendarFace(sources, now) as { overlaps?: boolean }).overlaps;
+	const meeting = event("Meeting", at("16:00"), at("16:30"));
+	const errand = event("Errand", at("16:20"), at("17:00"));
+	const now = at("15:00");
+
+	assert.equal(overlaps(now, reading([meeting]), reading([errand])), true);
+	assert.equal(overlaps(now, reading([errand, meeting])), true);
+	assert.equal(overlaps(at("16:25"), reading([meeting]), reading([errand])), true);
+	assert.equal(overlaps(at("16:30"), reading([meeting]), reading([errand])), false);
+
+	for (const other of [
+		event("Before", at("15:30"), at("16:00")), event("After", at("16:30"), at("17:00")), event("Moment", at("16:10"), at("16:10")),
+		// Copies: an invitation with the same UID, and one copied by hand, which gets a UID of its own.
+		event("Busy", meeting.start, meeting.end, meeting.id), event("Meeting", meeting.start, meeting.end, "copy")
+	]) {
+		assert.equal(overlaps(at("15:55"), reading([meeting]), reading([other])), false, other.title);
+	}
+	assert.equal(overlaps(now, reading([meeting]), reading([event("Same time", meeting.start, meeting.end)])), true);
+	// Of two current copies either may lag behind, so only one of them overlapping proves nothing.
+	assert.equal(overlaps(now, reading([meeting]), reading([errand]), reading([event("Errand", at("18:00"), at("18:40"))])), false);
+
+	// Only what is left of today counts.
+	const night = event("Night", at("23:00"), at("02:00", 12));
+	assert.equal(overlaps(now, reading([night]), reading([event("Tomorrow", at("00:30", 12), at("01:00", 12))])), false);
+	assert.equal(overlaps(now, reading([night]), reading([event("Today", at("23:50"), at("01:00", 12))])), true);
+	assert.equal(overlaps(at("12:00"), reading([event("Day", at("09:00"), at("18:00"))]), reading([event("Past", at("10:00"), at("11:00"))])), false);
+
+	const both = [meeting, errand];
+	for (const unread of [reading(both, { old: true }), reading(both, { failed: true }), reading(both, { content: { events: both, complete: false } }),
+		{ old: false, failed: false }, { old: false, failed: true }, "invalid"] as const) {
+		assert.equal(overlaps(now, reading(both), unread), false);
+	}
+});
+
 test("copies of an event are recognised by UID and occurrence, others stay apart", () => {
 	const ids = (...lines: string[]) => readCalendar(calendar(...lines), new Date(at("00:00")), new Date(at("23:59")))!.events.map(({ id }) => id);
 	const series = seoul("Series", "20250101T100000", "20250101T110000", "RRULE:FREQ=WEEKLY;BYDAY=WE", "UID:s@example.com");
@@ -207,7 +245,7 @@ test("copies of an event are recognised by UID and occurrence, others stay apart
 const svg = (image: string): string => decodeURIComponent(image.slice(image.indexOf(",") + 1));
 
 test("titles are escaped, wrapped and cut to the key", () => {
-	const lines = (title: string) => [...svg(renderCalendar({ state: "upcoming", title, time: "9:00", detail: "in 5m", old: false }))
+	const lines = (title: string) => [...svg(renderCalendar({ state: "upcoming", title, time: "9:00", detail: "in 5m", old: false, overlaps: false }))
 		.matchAll(/fill="#F2F4F7" font-size="(\d+)">([^<]*)</g)].map((match) => match.slice(1).join(" "));
 	assert.deepEqual(lines("A <b> & c"), ["27 A &lt;b&gt; &amp; c"]);
 	assert.deepEqual(lines("주간 업무 회의"), ["27 주간 업무", "27 회의"]);
@@ -458,4 +496,19 @@ test("a key reads all its calendars, and a calendar that fails is logged by its 
 	await edit(other, ADDRESS);
 	assert.match(other.face, />NO EVENTS</);
 	assert.doesNotMatch(logged.join(), new RegExp(`${SECRET}|Review|Standup|Private|example\\.com`));
+});
+
+test("a key marks two calendars that overlap by ten minutes, until one of them fails", async (context) => {
+	const { advance, answers, feed, logged, show } = harness(context, "15:00");
+	feed(...seoul("Meeting", "20260311T160000", "20260311T163000"));
+	answers.set(OTHER, { ok: true, ics: calendar(...seoul("Errand", "20260311T162000", "20260311T170000")) });
+	const target = await show("a", ADDRESS, OTHER);
+	assert.match(target.face, />16:00<[^]*>겹침<[^]*>Meeting</);
+	assert.deepEqual(logged, []);
+
+	answers.set(OTHER, { ok: false, reason: "HTTP 404" });
+	await advance(5 * MINUTE);
+	assert.match(target.face, /<circle[^]*>Meeting</);
+	assert.doesNotMatch(target.face, /겹침/);
+	assert.deepEqual(logged, ["calendar 2 not up to date: HTTP 404"]);
 });

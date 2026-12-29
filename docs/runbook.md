@@ -93,7 +93,8 @@ Enter or leave the field.
 optional name helps to tell them apart; it is shown only in the inspector.
 
 The key shows today's next event of all its calendars with its start and the time left, amber from ten minutes
-before the start, and `NOW` with the end time while it runs. Press it to open Google Calendar. `SET UP` means no
+before the start, and `NOW` with the end time while it runs. `겹침` marks an overlap with another event today; no
+badge does not mean the time is free. Press it to open Google Calendar. `SET UP` means no
 address, `URL?` that an address is not `https://calendar.google.com/...`; the inspector marks which one.
 `docs/architecture.md` → *Data Access* lists the other states.
 
