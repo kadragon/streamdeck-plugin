@@ -10,10 +10,13 @@ const SOON_MS = 10 * 60_000;
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 
-/** What the key shows. `old` marks an event chosen while a calendar was not read or not up to date. */
+/**
+ * What the key shows. `old` marks an event chosen while a calendar was not read or not up to date.
+ * `overlaps` is a proven overlap only, so `false` does not mean that the time is free.
+ */
 export type CalendarFace =
 	| { state: "setup" | "invalid" | "loading" | "failed" | "none" }
-	| { state: "upcoming" | "soon" | "running"; title: string; time: string; detail: string; old: boolean };
+	| { state: "upcoming" | "soon" | "running"; title: string; time: string; detail: string; old: boolean; overlaps: boolean };
 
 /**
  * Turns what is known about the calendars of a key into a face.
@@ -27,7 +30,8 @@ export function calendarFace(sources: CalendarSource[], now: number): CalendarFa
 	}
 	const readings = sources.filter((source) => source !== "invalid");
 	const hasInvalid = readings.length < sources.length;
-	const chosen = chooseEvent(mergeEvents(readings), now);
+	const events = mergeEvents(readings);
+	const chosen = chooseEvent(events, now);
 	if (chosen === undefined) {
 		if (readings.some(({ content, failed }) => failed || content?.complete === false)) {
 			return { state: "failed" };
@@ -40,15 +44,17 @@ export function calendarFace(sources: CalendarSource[], now: number): CalendarFa
 
 	const { title, start, end } = chosen;
 	const isOld = hasInvalid || readings.some((reading) => !isCurrent(reading));
+	const overlaps = !isOld && readings.every(({ content }) => content?.complete) && hasOverlap(chosen, events, now);
 	if (start <= now) {
-		return { state: "running", title, time: "NOW", detail: `ends ${formatEnd(end, now)}`, old: isOld };
+		return { state: "running", title, time: "NOW", detail: `ends ${formatEnd(end, now)}`, old: isOld, overlaps };
 	}
 	return {
 		state: start - now <= SOON_MS ? "soon" : "upcoming",
 		title,
 		time: formatTime(start),
 		detail: `in ${formatRemaining(start - now)}`,
-		old: isOld
+		old: isOld,
+		overlaps
 	};
 }
 
@@ -76,11 +82,29 @@ function mergeEvents(readings: CalendarReading[]): CalendarEvent[] {
  * event spanning days does not hide the meeting inside it; of several starting together, the shortest.
  */
 export function chooseEvent(events: CalendarEvent[], now: number): CalendarEvent | undefined {
-	const today = new Date(now);
-	const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1).getTime();
+	const tomorrow = startOfTomorrow(now);
 	const [next] = events.filter(({ start }) => start > now && start < tomorrow).sort((a, b) => a.start - b.start || a.end - b.end);
 	const [running] = events.filter(({ start, end }) => start <= now && end > now).sort((a, b) => b.start - a.start || a.end - b.end);
 	return next !== undefined && next.start - now <= SOON_MS ? next : running ?? next;
+}
+
+/**
+ * Tells whether another event shares time with the chosen one in what is left of today. Copies do not
+ * count: they share the UID or, when copied by hand, the title and times. Another event whose copies
+ * disagree about the time counts only when all of them overlap, since nothing tells which one lags.
+ */
+function hasOverlap(chosen: CalendarEvent, events: CalendarEvent[], now: number): boolean {
+	const from = Math.max(chosen.start, now);
+	const to = Math.min(chosen.end, startOfTomorrow(now));
+	const isCopy = ({ id, title, start, end }: CalendarEvent) =>
+		id === chosen.id || (title === chosen.title && start === chosen.start && end === chosen.end);
+	const sharesTime = ({ start, end }: CalendarEvent) => Math.max(start, from) < Math.min(end, to);
+	return events.some((event) => !isCopy(event) && sharesTime(event) && events.every((copy) => copy.id !== event.id || sharesTime(copy)));
+}
+
+function startOfTomorrow(now: number): number {
+	const today = new Date(now);
+	return new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1).getTime();
 }
 
 function formatTime(time: number): string {

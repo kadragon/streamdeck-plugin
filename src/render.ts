@@ -282,8 +282,13 @@ export function renderCalendar(face: CalendarFace): string {
 	const firstBaseline = CALENDAR_TITLE_MIDDLE + size * 0.36 - ((lines.length - 1) * lineHeight) / 2;
 	const title = lines.map((line, index) => `<text x="72" y="${round(firstBaseline + index * lineHeight)}" fill="#F2F4F7" font-size="${size}">${escapeText(line)}</text>`);
 
+	// The badge takes the right of the top line, so the time moves to the left; the dot never appears with it.
+	const time = face.overlaps ? `x="9" y="30" text-anchor="start"` : `x="72" y="30"`;
+
 	return keyImage(background, `<g font-family="${KEY_FONT_FAMILY}" text-anchor="middle" font-weight="700">
-<text x="72" y="30" fill="${accent}" font-size="27" opacity="${opacity}" ${TABULAR_DIGITS}>${face.time}</text>
+<text ${time} fill="${accent}" font-size="27" opacity="${opacity}" ${TABULAR_DIGITS}>${face.time}</text>
+${face.overlaps ? `<rect x="88" y="6" width="50" height="30" rx="6" fill="#B3262E"/>
+<text x="113" y="28.5" fill="#FFFFFF" font-size="21">겹침</text>` : ""}
 ${face.old ? `<circle cx="129" cy="21" r="6" fill="${STALE_COLOR}"/>` : ""}
 ${title.join("\n")}
 <text x="72" y="134" fill="${accent}" font-size="${fitFontSize(1, 25, 18, textWidthRatio([...face.detail]))}" opacity="${opacity}" ${TABULAR_DIGITS}>${face.detail}</text>

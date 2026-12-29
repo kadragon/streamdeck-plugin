@@ -189,6 +189,11 @@ the event as well, because it may have moved since. Between up-to-date copies th
 | Otherwise nothing to show and for any calendar no answer yet, or a fetch after a wake still running | `...` |
 | Otherwise nothing to show and any address invalid | `URL?` |
 
+The `겹침` badge says that the shown event shares time with another one in what is left of today. It is claimed
+only when the content of every calendar is complete and current; its absence therefore does not prove free time.
+Events that only touch do not count, nor do copies: the same UID and original start, or the same title and times
+for one copied by hand. When up-to-date copies of the other event disagree about its time, all of them must overlap.
+
 "Today" is the machine's local calendar day. All-day and cancelled events are left out.
 
 Pull Requests counts the open pull requests that wait for the user, each once:

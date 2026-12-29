@@ -1,6 +1,6 @@
 {
     "name": "streamdeck-plugin",
-    "version": "0.15.0",
+    "version": "0.16.0",
     "private": true,
     "description": "Stream Deck plugin showing AI usage, local Windows system metrics, HC agent status, a break timer, web service status, the next calendar event, and waiting pull requests.",
     "scripts": {
