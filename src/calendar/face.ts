@@ -44,7 +44,7 @@ export function calendarFace(sources: CalendarSource[], now: number): CalendarFa
 
 	const { title, start, end } = chosen;
 	const isOld = hasInvalid || readings.some((reading) => !isCurrent(reading));
-	const overlaps = !isOld && readings.every(({ content }) => content?.complete) && hasOverlap(chosen, events, now);
+	const overlaps = !isOld && readings.every(({ content }) => content?.complete) && hasOverlap(chosen, events, readings, now);
 	if (start <= now) {
 		return { state: "running", title, time: "NOW", detail: `ends ${formatEnd(end, now)}`, old: isOld, overlaps };
 	}
@@ -91,15 +91,18 @@ export function chooseEvent(events: CalendarEvent[], now: number): CalendarEvent
 /**
  * Tells whether another event shares time with the chosen one in what is left of today. Copies do not
  * count: they share the UID or, when copied by hand, the title and times. Another event whose copies
- * disagree about the time counts only when all of them overlap, since nothing tells which one lags.
+ * disagree about the time counts only when all of them overlap, since nothing tells which one lags; a
+ * copy outside the period read, or an all-day one, does not.
  */
-function hasOverlap(chosen: CalendarEvent, events: CalendarEvent[], now: number): boolean {
+function hasOverlap(chosen: CalendarEvent, events: CalendarEvent[], readings: CalendarReading[], now: number): boolean {
 	const from = Math.max(chosen.start, now);
 	const to = Math.min(chosen.end, startOfTomorrow(now));
 	const isCopy = ({ id, title, start, end }: CalendarEvent) =>
 		id === chosen.id || (title === chosen.title && start === chosen.start && end === chosen.end);
 	const sharesTime = ({ start, end }: CalendarEvent) => Math.max(start, from) < Math.min(end, to);
-	return events.some((event) => !isCopy(event) && sharesTime(event) && events.every((copy) => copy.id !== event.id || sharesTime(copy)));
+	return events.some((event) => !isCopy(event) && sharesTime(event)
+		&& events.every((copy) => copy.id !== event.id || sharesTime(copy))
+		&& !readings.some(({ content }) => content?.hasElsewhere(event.id)));
 }
 
 function startOfTomorrow(now: number): number {
