@@ -193,6 +193,8 @@ The `겹침` badge says that the shown event shares time with another one in wha
 only when the content of every calendar is complete and current; its absence therefore does not prove free time.
 Events that only touch do not count, nor do copies: the same UID and original start, or the same title and times
 for one copied by hand. When up-to-date copies of the other event disagree about its time, all of them must overlap.
+A copy counts as disagreeing when it lies outside the 48 hours read or is all-day: `readCalendar` keeps no time for
+it, only the answer to whether the calendar has that occurrence, so it can never be shown.
 
 "Today" is the machine's local calendar day. All-day and cancelled events are left out.
 
