@@ -14,7 +14,7 @@
     },
     "type": "module",
     "devDependencies": {
-        "@elgato/cli": "^1.10.7",
+        "@elgato/cli": "^1.10.8",
         "@rollup/plugin-commonjs": "^29.1.2",
         "@rollup/plugin-json": "^6.2.0",
         "@rollup/plugin-node-resolve": "^16.1.0",
@@ -28,7 +28,7 @@
         "typescript": "^6.0.3"
     },
     "dependencies": {
-        "@elgato/streamdeck": "^3.0.8",
+        "@elgato/streamdeck": "^3.0.9",
         "node-ical": "^0.28.0",
         "undici": "^8.14.1"
     },
