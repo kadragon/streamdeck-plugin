@@ -225,6 +225,39 @@ test("a result from before a long pause is neither shown nor counted as a failur
 	assert.match(again.face, />\.\.\.</);
 });
 
+test("the first failure after wake starts a new outage even if the last check failed", async (context) => {
+	const h = harness(context);
+	h.answers.set(A, failed);
+	const target = await h.show("key", { label1: "A", url1: A });
+	assert.equal(h.warnings.mock.callCount(), 1);
+
+	await h.action.refreshAfterWake();
+	await flush();
+	assert.deepEqual(h.requests, [A, A]);
+	assert.match(target.face, />\.\.\.</);
+	assert.equal(h.warnings.mock.callCount(), 2);
+});
+
+test("a pre-wake check finishing first cannot displace the running replacement", async (context) => {
+	const h = harness(context);
+	const old = Promise.withResolvers<ServiceCheck>();
+	const fresh = Promise.withResolvers<ServiceCheck>();
+	h.answers.set(A, old.promise);
+	const target = await h.show("key", { label1: "A", url1: A });
+	h.answers.set(A, fresh.promise);
+	await h.action.refreshAfterWake();
+	assert.deepEqual(h.requests, [A, A]);
+
+	old.resolve(failed);
+	await flush();
+	assert.equal(h.warnings.mock.callCount(), 0);
+	assert.match(target.face, />\.\.\.</);
+
+	fresh.resolve(up(70));
+	await flush();
+	assert.match(target.face, />70</);
+});
+
 test("wake forgets earlier results and ignores a check still running from before", async (context) => {
 	const h = harness(context);
 	let finishOld = (_: ServiceCheck) => {};
