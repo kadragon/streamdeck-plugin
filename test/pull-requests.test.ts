@@ -455,6 +455,8 @@ test("an address that is not https is never contacted", async (context) => {
 	assert.match(target.face, />URL\?</);
 	assert.deepEqual(h.reads, []);
 	assert.deepEqual(h.logged, ["Forgejo pull requests not up to date: the address is not an https URL"]);
-	const direct = await readForgejo("http://git.example.com", { run: async () => assert.fail("no credential is read") });
-	assert.equal(direct.ok, false);
+	const run = context.mock.fn(async () => ({ stdout: "", stderr: "", failure: "missing" as const }));
+	const direct = await readForgejo("http://git.example.com", { platform: "win32", run });
+	assert.equal(run.mock.callCount(), 0);
+	assert.deepEqual(direct, { ok: false, reason: "the address is not an https URL" });
 });
